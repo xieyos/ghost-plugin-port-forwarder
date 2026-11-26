@@ -63,6 +63,14 @@ pf_add_test(test_api_policy unit
 pf_add_test(test_request_registry unit
   SOURCES test_request_registry.cpp)
 
+# pf_ssh's own unit tests (cargo test). Not pf_add_test: there is no C++ source. The label is
+# set on the next line, never later.
+add_test(NAME test_pf_ssh_rust
+         COMMAND "${Rust_CARGO_CACHED}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml"
+                 --locked --release -p pf_ssh)
+set_tests_properties(test_pf_ssh_rust PROPERTIES LABELS unit TIMEOUT 900
+                     ENVIRONMENT "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-test;RUSTFLAGS=-Ctarget-feature=+crt-static")
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)
