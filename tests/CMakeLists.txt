@@ -71,6 +71,13 @@ add_test(NAME test_pf_ssh_rust
 set_tests_properties(test_pf_ssh_rust PROPERTIES LABELS unit TIMEOUT 900
                      ENVIRONMENT "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-test;RUSTFLAGS=-Ctarget-feature=+crt-static")
 
+# The test-only SSH server (rust/pf_ssh_testserver) starts and speaks SSH; every SSH client
+# test leans on it.
+pf_add_test(test_ssh_server_smoke integration
+  SOURCES test_ssh_server_smoke.cpp
+  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
+  DEPENDS cargo-build_pf_ssh_testserver)
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)

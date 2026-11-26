@@ -935,6 +935,12 @@ dependencies = [
 [[package]]
 name = "pf_ssh_testserver"
 version = "0.1.0"
+dependencies = [
+ "rand",
+ "russh",
+ "ssh-key",
+ "tokio",
+]
 
 [[package]]
 name = "phc"

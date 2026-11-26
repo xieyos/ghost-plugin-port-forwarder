@@ -2,4 +2,13 @@
 name = "pf_ssh_testserver"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 publish = false
+
+[dependencies]
+russh = { workspace = true }
+tokio = { workspace = true }
+rand = { version = "0.10", features = ["thread_rng"] }
+# The ssh-key russh 0.65.4 uses, with key encryption: only the test server writes an
+# encrypted key. Keep this pin equal to russh's own (`=0.7.0-rc.12`).
+ssh-key = { version = "=0.7.0-rc.12", features = ["encryption"] }

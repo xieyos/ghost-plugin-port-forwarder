@@ -1,1 +1,185 @@
-fn main() {}
+//! A scriptable SSH server for pf_ssh's tests. Never shipped.
+//!
+//! It reports everything a test may want to assert about what reached it, one JSON line
+//! per event on stdout. It generates a fresh host key and a fresh client key on every run, so
+//! the repository never holds a private key. It exits when its stdin closes, so a test that
+//! dies does not leave it running.
+use std::io::Write;
+use std::sync::Arc;
+use std::time::Duration;
+
+use russh::keys::ssh_key::LineEnding;
+use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
+use russh::server::{self, Auth, Msg, Session};
+use russh::Channel;
+use tokio::net::{TcpListener, TcpStream};
+
+fn emit(line: String) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+// A JSON string literal.
+fn q(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+struct Opts {
+    password: Option<String>,
+    authorized: PublicKey,
+    refuse_forward: bool,
+}
+
+struct Srv {
+    o: Arc<Opts>,
+}
+
+impl server::Handler for Srv {
+    type Error = russh::Error;
+
+    async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
+        let ok = self.o.password.as_deref() == Some(password);
+        emit(format!(r#"{{"event":"auth","method":"password","ok":{ok}}}"#));
+        Ok(if ok { Auth::Accept } else { Auth::reject() })
+    }
+
+    async fn auth_publickey(&mut self, _user: &str, key: server::VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+        // russh has already checked the signature; this only decides whether the key is ours.
+        let ok = key.public_key.key_data() == self.o.authorized.key_data();
+        emit(format!(r#"{{"event":"auth","method":"publickey","ok":{ok}}}"#));
+        Ok(if ok { Auth::Accept } else { Auth::reject() })
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        origin_host: &str,
+        origin_port: u32,
+        reply: server::ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        emit(format!(
+            r#"{{"event":"direct","host":{},"port":{port},"originHost":{},"originPort":{origin_port}}}"#,
+            q(host),
+            q(origin_host)
+        ));
+        // Like sshd: the server resolves and connects. A failure refuses the channel.
+        let target = format!("{host}:{port}");
+        tokio::spawn(async move {
+            match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
+                Ok(Ok(mut tcp)) => {
+                    reply.accept().await;
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                }
+                _ => drop(reply), // dropped unanswered = refused
+            }
+        });
+        Ok(())
+    }
+
+    async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        if self.o.refuse_forward {
+            emit(format!(r#"{{"event":"forward","address":{},"port":{},"bound":0,"refused":true}}"#, q(address), *port));
+            return Ok(false);
+        }
+        let asked = *port;
+        let Ok(listener) = TcpListener::bind((address, asked as u16)).await else { return Ok(false) };
+        let bound = listener.local_addr().map(|a| a.port() as u32).unwrap_or(0);
+        *port = bound;
+        emit(format!(r#"{{"event":"forward","address":{},"port":{asked},"bound":{bound},"refused":false}}"#, q(address)));
+        let handle = session.handle();
+        let address = address.to_string();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, peer)) = listener.accept().await {
+                let handle = handle.clone();
+                let address = address.clone();
+                tokio::spawn(async move {
+                    if let Ok(channel) = handle
+                        .channel_open_forwarded_tcpip(address, bound, peer.ip().to_string(), peer.port() as u32)
+                        .await
+                    {
+                        let mut stream = channel.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                    }
+                });
+            }
+        });
+        Ok(true)
+    }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let password = arg("--password");
+    let passphrase = arg("--key-passphrase").unwrap_or_else(|| "pf-test-passphrase".to_string());
+    let refuse_forward = args.iter().any(|a| a == "--refuse-forward");
+
+    let mut rng = rand::rng();
+    let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
+    let client_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("client key");
+    let client_text = client_key.to_openssh(LineEnding::LF).expect("client key text").to_string();
+    let client_encrypted = client_key
+        .encrypt(&mut rng, &passphrase)
+        .expect("encrypt client key")
+        .to_openssh(LineEnding::LF)
+        .expect("encrypted key text")
+        .to_string();
+    let fingerprint = host_key.public_key().fingerprint(HashAlg::Sha256).to_string();
+
+    let mut config = server::Config::default();
+    config.keys.push(host_key);
+    config.auth_rejection_time = Duration::from_millis(10);
+    config.inactivity_timeout = None;
+    let config = Arc::new(config);
+    let opts = Arc::new(Opts { password, authorized: client_key.public_key().clone(), refuse_forward });
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("local addr").port();
+    emit(format!(
+        r#"{{"port":{port},"fingerprint":{},"clientKey":{},"clientKeyEncrypted":{},"passphrase":{}}}"#,
+        q(&fingerprint),
+        q(&client_text),
+        q(&client_encrypted),
+        q(&passphrase)
+    ));
+
+    // Exit when stdin closes.
+    tokio::spawn(async {
+        let _ = tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            while std::io::stdin().read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+                line.clear();
+            }
+        })
+        .await;
+        std::process::exit(0);
+    });
+
+    loop {
+        if let Ok((sock, _)) = listener.accept().await {
+            let config = config.clone();
+            let o = opts.clone();
+            tokio::spawn(async move {
+                let _ = server::run_stream(config, sock, Srv { o }).await;
+            });
+        }
+    }
+}
