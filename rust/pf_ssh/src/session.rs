@@ -1,0 +1,231 @@
+//! One SSH session: handshake, host key, authentication, then channels (Tasks 4 and 5).
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use russh::client;
+use russh::keys::{decode_secret_key, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use tokio::net::TcpStream;
+use tokio::task::JoinSet;
+
+use crate::codes::*;
+use crate::pf_ssh_stats;
+
+pub enum AuthInput {
+    Password(String),
+    Key { text: String, passphrase: Option<String> },
+}
+
+pub struct OpenConfig {
+    pub user: String,
+    pub auth: AuthInput,
+    pub expected_fingerprint: String,
+    pub timeout: Duration,
+    pub keepalive: Option<Duration>,
+}
+
+pub struct Opened {
+    pub code: i32,
+    pub fingerprint: String,
+    pub session: Option<Session>,
+}
+
+enum Auth {
+    Password(String),
+    Key(Arc<PrivateKey>),
+}
+
+#[derive(Default)]
+#[allow(dead_code)] // written by the channel tasks
+struct Stats {
+    up: AtomicU64,
+    down: AtomicU64,
+    open: AtomicU32,
+    total: AtomicU64,
+}
+
+/// What a session's tasks share with the handler (which russh owns).
+struct Shared {
+    stats: Stats,
+    tasks: Mutex<JoinSet<()>>,
+    /// -R: (address, port) as the server reports them -> where to connect.
+    #[allow(dead_code)]
+    remotes: Mutex<HashMap<(String, u32), SocketAddr>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Verdict {
+    NotSeen,
+    Accepted,
+    Unconfirmed,
+    Mismatch,
+}
+
+struct HostKey {
+    fingerprint: String,
+    verdict: Verdict,
+}
+
+pub struct Handler {
+    expected: String,
+    hostkey: Arc<Mutex<HostKey>>,
+    #[allow(dead_code)] // used by Task 5's forwarded-tcpip handler
+    shared: Arc<Shared>,
+}
+
+impl client::Handler for Handler {
+    type Error = russh::Error;
+
+    // Runs before authentication: answering false ends the session there, so no credential is
+    // ever sent to a server whose key the user has not confirmed.
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let fingerprint = match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => key.fingerprint(HashAlg::Sha256).to_string(),
+            _ => String::new(), // a certificate is not something the user confirmed
+        };
+        let verdict = if fingerprint.is_empty() || self.expected.is_empty() {
+            Verdict::Unconfirmed
+        } else if fingerprint == self.expected {
+            Verdict::Accepted
+        } else {
+            Verdict::Mismatch
+        };
+        let mut st = self.hostkey.lock().unwrap();
+        st.fingerprint = fingerprint;
+        st.verdict = verdict;
+        Ok(verdict == Verdict::Accepted)
+    }
+}
+
+pub struct Session {
+    handle: client::Handle<Handler>,
+    shared: Arc<Shared>,
+}
+
+fn failed(code: i32, fingerprint: String) -> Opened {
+    Opened { code, fingerprint, session: None }
+}
+
+impl Session {
+    pub async fn open(stream: std::net::TcpStream, cfg: OpenConfig) -> Opened {
+        // The key is read before a byte goes out: a key that cannot be read costs no handshake.
+        let auth = match cfg.auth {
+            AuthInput::Password(p) => Auth::Password(p),
+            AuthInput::Key { text, passphrase } => match decode_secret_key(&text, passphrase.as_deref()) {
+                Ok(k) => Auth::Key(Arc::new(k)),
+                Err(_) => return failed(PF_SSH_BAD_KEY, String::new()),
+            },
+        };
+        // A second handle on the same socket, kept to shut the connection down on a failed open:
+        // once the handshake has started, russh's session task holds the stream, and a server
+        // that stalls mid-handshake would otherwise keep it open after the caller has its answer.
+        let Ok(kill) = stream.try_clone() else { return failed(PF_SSH_INTERNAL, String::new()) };
+        if stream.set_nonblocking(true).is_err() {
+            return failed(PF_SSH_INTERNAL, String::new());
+        }
+        let Ok(tcp) = TcpStream::from_std(stream) else { return failed(PF_SSH_INTERNAL, String::new()) };
+        let _ = tcp.set_nodelay(true);
+
+        let hostkey = Arc::new(Mutex::new(HostKey { fingerprint: String::new(), verdict: Verdict::NotSeen }));
+        let shared = Arc::new(Shared {
+            stats: Stats::default(),
+            tasks: Mutex::new(JoinSet::new()),
+            remotes: Mutex::new(HashMap::new()),
+        });
+        let handler = Handler { expected: cfg.expected_fingerprint, hostkey: hostkey.clone(), shared: shared.clone() };
+        let config = client::Config {
+            inactivity_timeout: None,
+            keepalive_interval: cfg.keepalive,
+            keepalive_max: 3,
+            nodelay: true,
+            ..Default::default()
+        };
+        let user = cfg.user;
+
+        // (handle if the handshake succeeded, whether authentication succeeded)
+        let attempt = async move {
+            let mut handle = match client::connect_stream(Arc::new(config), tcp, handler).await {
+                Ok(h) => h,
+                Err(_) => return (None, false),
+            };
+            let result = match auth {
+                Auth::Password(p) => handle.authenticate_password(user, p).await,
+                Auth::Key(k) => {
+                    // Only an RSA key needs the server's hash choice (and asking can wait 1 s).
+                    let hash = if k.algorithm().is_rsa() {
+                        handle.best_supported_rsa_hash().await.ok().flatten().flatten()
+                    } else {
+                        None
+                    };
+                    handle.authenticate_publickey(user, PrivateKeyWithHashAlg::new(k, hash)).await
+                }
+            };
+            match result {
+                Ok(r) if r.success() => (Some(handle), true),
+                Ok(_) => (Some(handle), false),
+                Err(_) => (None, false),
+            }
+        };
+        let outcome = tokio::time::timeout(cfg.timeout, attempt).await;
+        let (fingerprint, verdict) = {
+            let st = hostkey.lock().unwrap();
+            (st.fingerprint.clone(), st.verdict)
+        };
+        let shut = || {
+            let _ = kill.shutdown(std::net::Shutdown::Both);
+        };
+        match outcome {
+            Err(_) => {
+                shut();
+                failed(PF_SSH_TIMEOUT, fingerprint)
+            }
+            Ok((Some(handle), true)) => Opened { code: PF_SSH_OK, fingerprint, session: Some(Session { handle, shared }) },
+            Ok((Some(handle), false)) => {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(500),
+                    handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
+                )
+                .await;
+                drop(handle);
+                shut();
+                failed(PF_SSH_AUTH_FAILED, fingerprint)
+            }
+            Ok((None, _)) => {
+                shut();
+                failed(
+                    match verdict {
+                        Verdict::Unconfirmed => PF_SSH_HOSTKEY_UNCONFIRMED,
+                        Verdict::Mismatch => PF_SSH_HOSTKEY_MISMATCH,
+                        Verdict::NotSeen | Verdict::Accepted => PF_SSH_PROTOCOL,
+                    },
+                    fingerprint,
+                )
+            }
+        }
+    }
+
+    pub fn alive(&self) -> bool {
+        !self.handle.is_closed()
+    }
+
+    pub fn stats(&self) -> pf_ssh_stats {
+        let s = &self.shared.stats;
+        pf_ssh_stats {
+            bytes_up: s.up.load(Relaxed),
+            bytes_down: s.down.load(Relaxed),
+            channels_open: s.open.load(Relaxed),
+            channels_total: s.total.load(Relaxed),
+        }
+    }
+
+    pub async fn close(self) {
+        let _ = tokio::time::timeout(
+            Duration::from_millis(500),
+            self.handle.disconnect(russh::Disconnect::ByApplication, "", "en"),
+        )
+        .await;
+        self.shared.tasks.lock().unwrap().abort_all();
+    }
+}

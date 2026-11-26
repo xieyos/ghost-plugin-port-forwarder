@@ -89,7 +89,9 @@ int32_t pf_ssh_is_alive(const pf_ssh_session* s);
 /* Never blocks. Zeroes *out when s is NULL. */
 void pf_ssh_get_stats(const pf_ssh_session* s, pf_ssh_stats* out);
 
-/* Disconnects, ends every channel and frees the session. Returns within about 1 s. */
+/* Disconnects, ends every channel and frees the session. Returns within about 1 s.
+ * Must not be called while another call on the same session is still in progress on another
+ * thread; the caller orders them (after it returns, the session is freed). */
 void pf_ssh_close(pf_ssh_session* s);
 
 #ifdef __cplusplus
