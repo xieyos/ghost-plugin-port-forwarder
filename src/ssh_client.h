@@ -7,7 +7,7 @@
 // asked; with another key it refuses with hostkey_mismatch. There is no "accept anyway".
 //
 // Nothing here logs. The caller must not log the options (they hold the secret) nor the
-// fingerprint or the server's address (spec: SSH and frps addresses stay out of log.write).
+// fingerprint or the server's address: SSH and frps addresses stay out of log.write.
 #pragma once
 
 #include "ssh_ffi.h"

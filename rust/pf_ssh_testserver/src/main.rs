@@ -45,6 +45,7 @@ struct Opts {
     delay_direct: Duration,
     delay_forward: Duration,
     misreport_forwarded_port: bool,
+    open_server_channels: bool,
 }
 
 struct Srv {
@@ -55,6 +56,32 @@ struct Srv {
 
 impl server::Handler for Srv {
     type Error = russh::Error;
+
+    // --open-server-channels: once a client is in, try to open every channel kind a client
+    // never asked for (everything but forwarded-tcpip) and report whether the client accepted.
+    async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
+        if self.o.open_server_channels {
+            let handle = session.handle();
+            tokio::spawn(async move {
+                let report = |kind: &str, accepted: bool| {
+                    emit(format!(r#"{{"event":"server_channel","kind":{},"accepted":{accepted}}}"#, q(kind)));
+                };
+                report("session", handle.channel_open_session().await.is_ok());
+                report("x11", handle.channel_open_x11("127.0.0.1", 6010).await.is_ok());
+                report("agent_forward", handle.channel_open_agent().await.is_ok());
+                report(
+                    "direct_tcpip",
+                    handle.channel_open_direct_tcpip("127.0.0.1", 9, "127.0.0.1", 1).await.is_ok(),
+                );
+                report("direct_streamlocal", handle.channel_open_direct_streamlocal("/tmp/pf.sock").await.is_ok());
+                report(
+                    "forwarded_streamlocal",
+                    handle.channel_open_forwarded_streamlocal("/tmp/pf.sock").await.is_ok(),
+                );
+            });
+        }
+        Ok(())
+    }
 
     async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
         let ok = self.o.password.as_deref() == Some(password);
@@ -161,6 +188,7 @@ async fn main() {
     let delay_direct = Duration::from_millis(arg("--delay-direct-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
     let misreport_forwarded_port = args.iter().any(|a| a == "--misreport-forwarded-port");
     let delay_forward = Duration::from_millis(arg("--delay-forward-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
+    let open_server_channels = args.iter().any(|a| a == "--open-server-channels");
 
     let mut rng = rand::rng();
     let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
@@ -183,6 +211,7 @@ async fn main() {
         delay_direct,
         delay_forward,
         misreport_forwarded_port,
+        open_server_channels,
     });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

@@ -450,6 +450,29 @@ void TestLateForwardIsCancelled() {
     CHECK(s->Alive());
 }
 
+// A server may open channels toward the client that the client never asked for. Each one is
+// refused (an open failure), not confirmed and left open until the session ends; the only kind
+// the client accepts is a forwarded-tcpip for a port it asked the server to listen on.
+void TestServerOpenedChannelsAreRefused() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password right --open-server-channels"));
+    SshOpenResult r;
+    auto s = SshSession::Open(pf_test::Connect(srv.port), Password("right", srv.fingerprint), &r);
+    CHECK(s != nullptr);
+    CHECK_UNTIL(srv.Count("server_channel") == 6, 5000, "the server tried all six kinds");
+    for (const char* kind :
+         {"session", "x11", "agent_forward", "direct_tcpip", "direct_streamlocal", "forwarded_streamlocal"}) {
+        int seen = 0;
+        for (const auto& e : srv.Events("server_channel")) {
+            if (e["kind"] != kind) continue;
+            ++seen;
+            CHECK_MSG(e["accepted"] == false, (std::string("refused: ") + kind).c_str());
+        }
+        CHECK_MSG(seen == 1, (std::string("attempted once: ") + kind).c_str());
+    }
+    CHECK_MSG(s && s->Alive(), "refusing them does not end the session");
+}
+
 }  // namespace
 
 int main() {
@@ -486,5 +509,6 @@ int main() {
     run("two remotes, each to its own target", TestTwoRemotesEachToItsOwnTarget);
     run("an unknown forwarded port is refused", TestUnknownForwardedPortIsRefused);
     run("a forward granted after the timeout is cancelled", TestLateForwardIsCancelled);
+    run("channels the server opens unasked are refused", TestServerOpenedChannelsAreRefused);
     return pf_test::TestExitCode();
 }

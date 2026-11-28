@@ -24,7 +24,7 @@ extern "C" {
 
 enum {
     PF_SSH_OK = 0,
-    PF_SSH_BAD_ARG = 1,              /* a null pointer, an empty or overlong string, a zero port */
+    PF_SSH_BAD_ARG = 1,              /* a null pointer, an empty or overlong string, a zero target port or timeout */
     PF_SSH_TIMEOUT = 2,              /* the call's own time limit ran out */
     PF_SSH_PROTOCOL = 3,             /* not an SSH server, or the protocol failed */
     PF_SSH_HOSTKEY_UNCONFIRMED = 4,  /* no expected fingerprint: nothing was sent after the key */
@@ -66,19 +66,19 @@ typedef struct pf_ssh_stats {
 /* Handshake, host-key check, authentication. On PF_SSH_OK *out is the session; otherwise
  * *out is NULL. `fp_out` (fp_cap bytes, NUL-terminated, may be truncated) receives the
  * server's SHA256 fingerprint whenever the server showed its key -- on success and on both
- * host-key failures -- and "" otherwise. */
+ * host-key failures -- and "" otherwise. fp_out NULL or fp_cap 0: nothing is written. */
 int32_t pf_ssh_open(uintptr_t sock, const pf_ssh_config* cfg, pf_ssh_session** out,
                     char* fp_out, size_t fp_cap);
 
 /* -L: opens a direct-tcpip channel to host:port (a name is sent as is and resolved by the
  * server) and moves bytes between it and `client` until either side ends; returns once the
- * server has answered the channel request. */
+ * server has answered the channel request, or after timeout_ms (0 = PF_SSH_BAD_ARG). */
 int32_t pf_ssh_forward_local(pf_ssh_session* s, uintptr_t client, const char* host, uint16_t port,
                              uint32_t timeout_ms);
 
 /* -R: asks the server to listen on bind_addr:bind_port (0 = the server picks; *bound_port
  * receives the port) and connects each forwarded connection to target_ip:target_port, an IP
- * literal. */
+ * literal. Returns once the server has answered, or after timeout_ms (0 = PF_SSH_BAD_ARG). */
 int32_t pf_ssh_forward_remote(pf_ssh_session* s, const char* bind_addr, uint16_t bind_port,
                               const char* target_ip, uint16_t target_port, uint16_t* bound_port,
                               uint32_t timeout_ms);
