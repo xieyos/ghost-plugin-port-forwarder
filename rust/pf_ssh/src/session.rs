@@ -51,7 +51,6 @@ struct Shared {
     stats: Stats,
     tasks: Mutex<JoinSet<()>>,
     /// -R: (address, port) as the server reports them -> where to connect.
-    #[allow(dead_code)] // used by remote forwarding
     remotes: Mutex<HashMap<(String, u32), SocketAddr>>,
 }
 
@@ -71,7 +70,6 @@ struct HostKey {
 pub struct Handler {
     expected: String,
     hostkey: Arc<Mutex<HostKey>>,
-    #[allow(dead_code)] // used by remote forwarding's forwarded-tcpip handler
     shared: Arc<Shared>,
 }
 
@@ -96,6 +94,41 @@ impl client::Handler for Handler {
         st.fingerprint = fingerprint;
         st.verdict = verdict;
         Ok(verdict == Verdict::Accepted)
+    }
+
+    // -R: a connection the server accepted on a port we asked it to listen on. Unknown
+    // (address, port): refused (the reply is dropped unanswered, which russh sends as a
+    // failure). The target is connected first; only then is the channel accepted, so a dead
+    // target refuses the channel instead of opening one that goes nowhere.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let key = (connected_address.to_string(), connected_port);
+        let target = self.shared.remotes.lock().unwrap().get(&key).copied();
+        let Some(target) = target else { return Ok(()) };
+        let shared = self.shared.clone();
+        let mut tasks = self.shared.tasks.lock().unwrap();
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(async move {
+            match tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(target)).await {
+                Ok(Ok(tcp)) => {
+                    let _ = tcp.set_nodelay(true);
+                    reply.accept().await;
+                    shared.stats.open.fetch_add(1, Relaxed);
+                    shared.stats.total.fetch_add(1, Relaxed);
+                    pump(shared, tcp, channel).await;
+                }
+                _ => drop(reply),
+            }
+        });
+        Ok(())
     }
 }
 
@@ -275,6 +308,47 @@ impl Session {
         }
     }
 
+    /// -R. Returns (code, bound port) once the server has answered tcpip-forward, or
+    /// (PF_SSH_TIMEOUT, 0) after `timeout`.
+    ///
+    /// Like forward_local, the request runs in a task of the session: a grant that arrives after
+    /// the caller gave up would otherwise leave the server listening for the rest of the session.
+    /// The task outlives the timeout, and withdraws a late grant (cancel-tcpip-forward) at once.
+    pub async fn forward_remote(&self, bind_addr: String, bind_port: u16, target: SocketAddr, timeout: Duration) -> (i32, u16) {
+        let (tx, mut rx) = oneshot::channel::<(i32, u16)>();
+        let handle = self.handle.clone();
+        let shared = self.shared.clone();
+        let addr = bind_addr.clone();
+        {
+            let mut tasks = self.shared.tasks.lock().unwrap();
+            while tasks.try_join_next().is_some() {}
+            tasks.spawn(async move {
+                let answer = request_forward(&handle, &shared, &addr, bind_port, target).await;
+                // The caller gave up: a forward granted late is withdrawn at once.
+                if let Err((PF_SSH_OK, port)) = tx.send(answer) {
+                    withdraw_forward(&handle, &shared, addr, port, target).await;
+                }
+            });
+        }
+        match tokio::time::timeout(timeout, &mut rx).await {
+            Ok(Ok(answer)) => answer,
+            Ok(Err(_)) => (PF_SSH_CLOSED, 0), // the task was aborted: the session is closing
+            Err(_) => {
+                // From here the task's send fails, so it withdraws a late grant itself -- unless
+                // the answer landed in the instant before: then it is withdrawn here.
+                rx.close();
+                if let Ok((PF_SSH_OK, port)) = rx.try_recv() {
+                    let handle = self.handle.clone();
+                    let shared = self.shared.clone();
+                    self.shared.tasks.lock().unwrap().spawn(async move {
+                        withdraw_forward(&handle, &shared, bind_addr, port, target).await;
+                    });
+                }
+                (PF_SSH_TIMEOUT, 0)
+            }
+        }
+    }
+
     pub async fn close(self) {
         let _ = tokio::time::timeout(
             Duration::from_millis(500),
@@ -295,6 +369,67 @@ async fn pump(shared: Arc<Shared>, mut tcp: TcpStream, channel: russh::Channel<c
         shared.stats.down.fetch_add(down, Relaxed);
     }
     shared.stats.open.fetch_sub(1, Relaxed);
+}
+
+/// Asks the server for a -R forward and registers its target. A fixed port is registered
+/// before asking, so no forwarded connection can arrive unknown; with port 0 it can only be
+/// registered once the server named the port, and a connection racing that answer is refused.
+/// On any failure nothing this call registered stays registered.
+async fn request_forward(
+    handle: &client::Handle<Handler>,
+    shared: &Shared,
+    bind_addr: &str,
+    bind_port: u16,
+    target: SocketAddr,
+) -> (i32, u16) {
+    let key = |p: u32| (bind_addr.to_string(), p);
+    let fixed = u32::from(bind_port);
+    // Only an entry this call inserted is removed on failure: an existing forward on the same
+    // address and port keeps its target.
+    let inserted = fixed != 0 && {
+        let mut remotes = shared.remotes.lock().unwrap();
+        match remotes.entry(key(fixed)) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(target);
+                true
+            }
+            std::collections::hash_map::Entry::Occupied(_) => false,
+        }
+    };
+    let unregister = || {
+        if inserted {
+            shared.remotes.lock().unwrap().remove(&key(fixed));
+        }
+    };
+    match handle.tcpip_forward(bind_addr.to_string(), fixed).await {
+        Ok(answered) => {
+            // russh reports 0 when a fixed port was granted (the reply carries no port).
+            let port = if fixed == 0 { answered } else { fixed };
+            if port == 0 || port > 65535 {
+                unregister();
+                return (PF_SSH_PROTOCOL, 0);
+            }
+            shared.remotes.lock().unwrap().insert(key(port), target);
+            (PF_SSH_OK, port as u16)
+        }
+        Err(_) => {
+            unregister();
+            (if handle.is_closed() { PF_SSH_CLOSED } else { PF_SSH_FORWARD_REFUSED }, 0)
+        }
+    }
+}
+
+/// Undoes a granted forward nobody is waiting for: forgets its target (if it is still ours)
+/// and asks the server to stop listening.
+async fn withdraw_forward(handle: &client::Handle<Handler>, shared: &Shared, bind_addr: String, port: u16, target: SocketAddr) {
+    {
+        let key = (bind_addr.clone(), u32::from(port));
+        let mut remotes = shared.remotes.lock().unwrap();
+        if remotes.get(&key) == Some(&target) {
+            remotes.remove(&key);
+        }
+    }
+    let _ = handle.cancel_tcpip_forward(bind_addr, u32::from(port)).await;
 }
 
 fn spawn_pump(shared: &Arc<Shared>, tcp: TcpStream, channel: russh::Channel<client::Msg>) {

@@ -11,7 +11,6 @@ mod codes;
 mod session;
 
 use std::ffi::{c_char, CStr};
-#[allow(unused_imports)] // IpAddr and SocketAddr: the -R forward
 use std::net::{IpAddr, SocketAddr, TcpStream as StdTcp};
 use std::os::windows::io::{FromRawSocket, RawSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -198,6 +197,38 @@ pub unsafe extern "C" fn pf_ssh_forward_local(
         // The timeout is applied inside the session's future: tokio's timers need the runtime's
         // context when they are created, not only when they are polled.
         rt.block_on(s.inner.forward_local(client, host.to_string(), port, ms(timeout_ms)))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn pf_ssh_forward_remote(
+    s: *mut pf_ssh_session,
+    bind_addr: *const c_char,
+    bind_port: u16,
+    target_ip: *const c_char,
+    target_port: u16,
+    bound_port: *mut u16,
+    timeout_ms: u32,
+) -> i32 {
+    guard(move || {
+        if !bound_port.is_null() {
+            *bound_port = 0;
+        }
+        let (Some(s), Some(bind), Some(ip), false) =
+            (s.as_ref(), c_str(bind_addr), c_str(target_ip), bound_port.is_null())
+        else {
+            return PF_SSH_BAD_ARG;
+        };
+        if bind.is_empty() || bind.len() > 253 || target_port == 0 || timeout_ms == 0 {
+            return PF_SSH_BAD_ARG;
+        }
+        let Ok(ip) = ip.parse::<IpAddr>() else { return PF_SSH_BAD_ARG }; // a literal, never a name
+        let Some(rt) = runtime() else { return PF_SSH_INTERNAL };
+        // As in pf_ssh_forward_local, the timeout is created inside the runtime.
+        let (code, port) =
+            rt.block_on(s.inner.forward_remote(bind.to_string(), bind_port, SocketAddr::new(ip, target_port), ms(timeout_ms)));
+        *bound_port = port;
+        code
     })
 }
 

@@ -72,6 +72,13 @@ public:
     // resolved by the server.
     std::string ForwardLocal(UniqueSocket client, const std::string& host, int port, uint32_t timeoutMs);
 
+    // -R. Asks the server to listen on bindAddr:bindPort (0 = the server picks; *boundPort
+    // receives it, and is 0 on any failure) and connects each forwarded connection to
+    // targetIp:targetPort -- an IP literal, never a name. A forward the server grants after
+    // timeoutMs is cancelled at once: the caller has its ssh_timeout and nothing stays listening.
+    std::string ForwardRemote(const std::string& bindAddr, int bindPort, const std::string& targetIp, int targetPort,
+                              int* boundPort, uint32_t timeoutMs);
+
 private:
     explicit SshSession(pf_ssh_session* s) : s_(s) {}
     pf_ssh_session* s_;

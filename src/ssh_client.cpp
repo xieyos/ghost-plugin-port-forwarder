@@ -68,4 +68,15 @@ std::string SshSession::ForwardLocal(UniqueSocket client, const std::string& hos
     return SshCodeName(rc);
 }
 
+std::string SshSession::ForwardRemote(const std::string& bindAddr, int bindPort, const std::string& targetIp,
+                                      int targetPort, int* boundPort, uint32_t timeoutMs) {
+    if (boundPort) *boundPort = 0;
+    if (bindPort < 0 || bindPort > 65535 || targetPort < 1 || targetPort > 65535) return fwd_err::kInternal;
+    uint16_t bound = 0;
+    const int32_t rc = pf_ssh_forward_remote(s_, bindAddr.c_str(), static_cast<uint16_t>(bindPort), targetIp.c_str(),
+                                             static_cast<uint16_t>(targetPort), &bound, timeoutMs);
+    if (boundPort) *boundPort = bound;
+    return SshCodeName(rc);
+}
+
 }  // namespace pf

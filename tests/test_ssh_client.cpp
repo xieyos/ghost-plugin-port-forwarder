@@ -347,6 +347,109 @@ void TestCloseEndsOpenChannels() {
     CHECK_MSG(pf_test::ClosedByPeer(c.get()), "closing the session ends its channels");
 }
 
+void TestForwardRemote() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int bound = 0;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", echo.port(), &bound, 5000), std::string());
+    CHECK(bound > 0);
+    UniqueSocket c = pf_test::Connect(bound);  // a connection to the SERVER's listener...
+    CHECK(c.valid());
+    CHECK_MSG(pf_test::RoundTrip(c.get(), "from the server side"), "...arrives at the local target");
+    CHECK_EQ(echo.Connections(), 1);
+    const auto fw = srv.Events("forward");
+    CHECK(fw.size() == 1 && fw[0]["bound"] == bound);
+
+    // A target must be an IP literal: the plugin checks "loopback or private" on an address.
+    int unused = -1;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "localhost", echo.port(), &unused, 5000),
+             std::string(pf::fwd_err::kInternal));
+    CHECK_EQ(unused, 0);
+    CHECK_MSG(srv.Count("forward") == 1, "refused before anything was asked of the server");
+}
+
+void TestForwardRemoteRefused() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw --refuse-forward"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int bound = -1;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", 9, &bound, 5000), std::string(ssh_err::kForwardRefused));
+    CHECK_EQ(bound, 0);
+}
+
+// Each forwarded connection goes to the target registered for the port it arrived on.
+void TestTwoRemotesEachToItsOwnTarget() {
+    pf_test::TcpEchoServer echoA, echoB;
+    CHECK(echoA.Start());
+    CHECK(echoB.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int boundA = 0, boundB = 0;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", echoA.port(), &boundA, 5000), std::string());
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", echoB.port(), &boundB, 5000), std::string());
+    CHECK(boundA > 0 && boundB > 0 && boundA != boundB);
+    UniqueSocket a = pf_test::Connect(boundA);
+    CHECK(pf_test::RoundTrip(a.get(), "to A"));
+    UniqueSocket b1 = pf_test::Connect(boundB);
+    CHECK(pf_test::RoundTrip(b1.get(), "to B"));
+    UniqueSocket b2 = pf_test::Connect(boundB);
+    CHECK(pf_test::RoundTrip(b2.get(), "to B again"));
+    CHECK_EQ(echoA.Connections(), 1);
+    CHECK_EQ(echoB.Connections(), 2);
+}
+
+// A forwarded connection naming an (address, port) the client never registered is refused:
+// it reaches no target, not even the one registered for another port.
+void TestUnknownForwardedPortIsRefused() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw --misreport-forwarded-port"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int bound = 0;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", echo.port(), &bound, 5000), std::string());
+    UniqueSocket c = pf_test::Connect(bound);
+    CHECK(c.valid());
+    const bool reached = pf_test::WaitUntil([&] { return echo.Connections() > 0; }, 1000);
+    CHECK_MSG(!reached, "the connection reached no target");
+    // (Only when it reached none: a forwarded connection that did would stay open.)
+    if (!reached) CHECK_MSG(pf_test::ClosedByPeer(c.get()), "the server closes the connection whose channel was refused");
+    CHECK(s->Alive());
+}
+
+void TestLateForwardIsCancelled() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw --delay-forward-ms 1500"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int bound = -1;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", 9, &bound, 300), std::string(ssh_err::kTimeout));
+    CHECK_EQ(bound, 0);
+    // The server grants the forward after the caller gave up; the client cancels it rather than
+    // leaving the server listening for the session's lifetime.
+    CHECK_UNTIL(srv.Count("forward_cancelled") == 1, 5000, "a forward granted after the timeout was cancelled");
+    const auto fw = srv.Events("forward");
+    const auto cancelled = srv.Events("forward_cancelled");
+    if (fw.size() == 1 && cancelled.size() == 1) {
+        CHECK_MSG(cancelled[0]["address"] == "127.0.0.1" && cancelled[0]["port"] == fw[0]["bound"],
+                  "the cancel names the address and port the server bound");
+    }
+    CHECK(s->Alive());
+}
+
 }  // namespace
 
 int main() {
@@ -378,5 +481,10 @@ int main() {
     run("a closed session refuses channels", TestClosedSessionRefusesChannels);
     run("close ends open channels", TestCloseEndsOpenChannels);
     run("a timed-out channel is closed when it opens late", TestTimedOutChannelIsClosedWhenItOpensLate);
+    run("forward remote", TestForwardRemote);
+    run("forward remote refused", TestForwardRemoteRefused);
+    run("two remotes, each to its own target", TestTwoRemotesEachToItsOwnTarget);
+    run("an unknown forwarded port is refused", TestUnknownForwardedPortIsRefused);
+    run("a forward granted after the timeout is cancelled", TestLateForwardIsCancelled);
     return pf_test::TestExitCode();
 }

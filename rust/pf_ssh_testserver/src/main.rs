@@ -4,6 +4,7 @@
 //! per event on stdout. It generates a fresh host key and a fresh client key on every run, so
 //! the repository never holds a private key. It exits when its stdin closes, so a test that
 //! dies does not leave it running.
+use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,10 +43,14 @@ struct Opts {
     authorized: PublicKey,
     refuse_forward: bool,
     delay_direct: Duration,
+    delay_forward: Duration,
+    misreport_forwarded_port: bool,
 }
 
 struct Srv {
     o: Arc<Opts>,
+    /// (address, bound port) -> the task accepting on that listener, so a cancel can stop it.
+    listeners: HashMap<(String, u32), tokio::task::AbortHandle>,
 }
 
 impl server::Handler for Srv {
@@ -98,6 +103,7 @@ impl server::Handler for Srv {
     }
 
     async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        tokio::time::sleep(self.o.delay_forward).await; // --delay-forward-ms: a slow answer
         if self.o.refuse_forward {
             emit(format!(r#"{{"event":"forward","address":{},"port":{},"bound":0,"refused":true}}"#, q(address), *port));
             return Ok(false);
@@ -109,13 +115,17 @@ impl server::Handler for Srv {
         emit(format!(r#"{{"event":"forward","address":{},"port":{asked},"bound":{bound},"refused":false}}"#, q(address)));
         let handle = session.handle();
         let address = address.to_string();
-        tokio::spawn(async move {
+        let key = (address.clone(), bound);
+        // --misreport-forwarded-port: name a port the client never asked for, as a confused or
+        // hostile server could.
+        let reported = if self.o.misreport_forwarded_port { bound.wrapping_add(1) } else { bound };
+        let accepting = tokio::spawn(async move {
             while let Ok((mut tcp, peer)) = listener.accept().await {
                 let handle = handle.clone();
                 let address = address.clone();
                 tokio::spawn(async move {
                     if let Ok(channel) = handle
-                        .channel_open_forwarded_tcpip(address, bound, peer.ip().to_string(), peer.port() as u32)
+                        .channel_open_forwarded_tcpip(address, reported, peer.ip().to_string(), peer.port() as u32)
                         .await
                     {
                         let mut stream = channel.into_stream();
@@ -124,7 +134,20 @@ impl server::Handler for Srv {
                 });
             }
         });
+        self.listeners.insert(key, accepting.abort_handle());
         Ok(true)
+    }
+
+    async fn cancel_tcpip_forward(&mut self, address: &str, port: u32, _session: &mut Session) -> Result<bool, Self::Error> {
+        emit(format!(r#"{{"event":"forward_cancelled","address":{},"port":{port}}}"#, q(address)));
+        // Stop listening (dropping the task drops the listener).
+        Ok(match self.listeners.remove(&(address.to_string(), port)) {
+            Some(accepting) => {
+                accepting.abort();
+                true
+            }
+            None => false,
+        })
     }
 }
 
@@ -136,6 +159,8 @@ async fn main() {
     let passphrase = arg("--key-passphrase").unwrap_or_else(|| "pf-test-passphrase".to_string());
     let refuse_forward = args.iter().any(|a| a == "--refuse-forward");
     let delay_direct = Duration::from_millis(arg("--delay-direct-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
+    let misreport_forwarded_port = args.iter().any(|a| a == "--misreport-forwarded-port");
+    let delay_forward = Duration::from_millis(arg("--delay-forward-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
 
     let mut rng = rand::rng();
     let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
@@ -154,7 +179,11 @@ async fn main() {
     config.auth_rejection_time = Duration::from_millis(10);
     config.inactivity_timeout = None;
     let config = Arc::new(config);
-    let opts = Arc::new(Opts { password, authorized: client_key.public_key().clone(), refuse_forward, delay_direct });
+    let opts = Arc::new(Opts { password, authorized: client_key.public_key().clone(), refuse_forward,
+        delay_direct,
+        delay_forward,
+        misreport_forwarded_port,
+    });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("local addr").port();
@@ -183,7 +212,7 @@ async fn main() {
             let config = config.clone();
             let o = opts.clone();
             tokio::spawn(async move {
-                let _ = server::run_stream(config, sock, Srv { o }).await;
+                let _ = server::run_stream(config, sock, Srv { o, listeners: HashMap::new() }).await;
             });
         }
     }
