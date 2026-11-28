@@ -8,6 +8,7 @@ use std::time::Duration;
 use russh::client;
 use russh::keys::{decode_secret_key, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::codes::*;
@@ -99,7 +100,8 @@ impl client::Handler for Handler {
 }
 
 pub struct Session {
-    handle: client::Handle<Handler>,
+    // Shared with the session's tasks: a channel open runs in one (see forward_local).
+    handle: Arc<client::Handle<Handler>>,
     shared: Arc<Shared>,
 }
 
@@ -180,7 +182,7 @@ impl Session {
                 shut();
                 failed(PF_SSH_TIMEOUT, fingerprint)
             }
-            Ok((Some(handle), true)) => Opened { code: PF_SSH_OK, fingerprint, session: Some(Session { handle, shared }) },
+            Ok((Some(handle), true)) => Opened { code: PF_SSH_OK, fingerprint, session: Some(Session { handle: Arc::new(handle), shared }) },
             Ok((Some(handle), false)) => {
                 let _ = tokio::time::timeout(
                     Duration::from_millis(500),
@@ -219,23 +221,57 @@ impl Session {
         }
     }
 
-    /// -L. Returns once the server has answered the channel request; the bytes then move in a
-    /// task of this session until either side ends (or the session closes).
-    pub async fn forward_local(&self, client: std::net::TcpStream, host: String, port: u16) -> i32 {
+    /// -L. Returns once the server has answered the channel request, or after `timeout`; the
+    /// bytes then move in a task of this session until either side ends (or the session closes).
+    ///
+    /// The request runs in a task of the session rather than in this call: russh ignores a
+    /// confirmation that arrives after the waiting future was dropped, so a timed-out request
+    /// would leave the server's channel -- and its connection to the target -- open until the
+    /// session ends. The task outlives the timeout and closes a channel that opens too late.
+    pub async fn forward_local(&self, client: std::net::TcpStream, host: String, port: u16, timeout: Duration) -> i32 {
         if client.set_nonblocking(true).is_err() {
             return PF_SSH_INTERNAL;
         }
         let Ok(tcp) = TcpStream::from_std(client) else { return PF_SSH_INTERNAL };
         let _ = tcp.set_nodelay(true);
-        // The originator is not the local client's address: the server learns nothing about
-        // who connected to the plugin's listener.
-        match self.handle.channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0).await {
-            Ok(channel) => {
+
+        let (tx, mut rx) = oneshot::channel::<Result<russh::Channel<client::Msg>, i32>>();
+        let handle = self.handle.clone();
+        {
+            let mut tasks = self.shared.tasks.lock().unwrap();
+            while tasks.try_join_next().is_some() {}
+            tasks.spawn(async move {
+                // The originator is not the local client's address: the server learns nothing
+                // about who connected to the plugin's listener.
+                let answer = match handle.channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0).await {
+                    Ok(channel) => Ok(channel),
+                    Err(_) if handle.is_closed() => Err(PF_SSH_CLOSED),
+                    Err(_) => Err(PF_SSH_CHANNEL_REFUSED),
+                };
+                // The caller gave up: a channel that opened late is closed at once.
+                if let Err(Ok(late)) = tx.send(answer) {
+                    let _ = late.close().await;
+                }
+            });
+        }
+        match tokio::time::timeout(timeout, &mut rx).await {
+            Ok(Ok(Ok(channel))) => {
                 spawn_pump(&self.shared, tcp, channel);
                 PF_SSH_OK
             }
-            Err(_) if self.handle.is_closed() => PF_SSH_CLOSED,
-            Err(_) => PF_SSH_CHANNEL_REFUSED,
+            Ok(Ok(Err(code))) => code,
+            Ok(Err(_)) => PF_SSH_CLOSED, // the task was aborted: the session is closing
+            Err(_) => {
+                // From here the task's send fails, so it closes a late channel itself -- unless
+                // the answer landed in the instant before: then it is closed here.
+                rx.close();
+                if let Ok(Ok(late)) = rx.try_recv() {
+                    self.shared.tasks.lock().unwrap().spawn(async move {
+                        let _ = late.close().await;
+                    });
+                }
+                PF_SSH_TIMEOUT
+            }
         }
     }
 

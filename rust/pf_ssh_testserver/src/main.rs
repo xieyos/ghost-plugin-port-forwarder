@@ -41,6 +41,7 @@ struct Opts {
     password: Option<String>,
     authorized: PublicKey,
     refuse_forward: bool,
+    delay_direct: Duration,
 }
 
 struct Srv {
@@ -80,12 +81,15 @@ impl server::Handler for Srv {
         ));
         // Like sshd: the server resolves and connects. A failure refuses the channel.
         let target = format!("{host}:{port}");
+        let delay = self.o.delay_direct;
         tokio::spawn(async move {
+            tokio::time::sleep(delay).await; // --delay-direct-ms: a slow answer
             match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
                 Ok(Ok(mut tcp)) => {
                     reply.accept().await;
                     let mut stream = channel.into_stream();
                     let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                    emit(r#"{"event":"direct_closed"}"#.to_string());
                 }
                 _ => drop(reply), // dropped unanswered = refused
             }
@@ -131,6 +135,7 @@ async fn main() {
     let password = arg("--password");
     let passphrase = arg("--key-passphrase").unwrap_or_else(|| "pf-test-passphrase".to_string());
     let refuse_forward = args.iter().any(|a| a == "--refuse-forward");
+    let delay_direct = Duration::from_millis(arg("--delay-direct-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
 
     let mut rng = rand::rng();
     let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
@@ -149,7 +154,7 @@ async fn main() {
     config.auth_rejection_time = Duration::from_millis(10);
     config.inactivity_timeout = None;
     let config = Arc::new(config);
-    let opts = Arc::new(Opts { password, authorized: client_key.public_key().clone(), refuse_forward });
+    let opts = Arc::new(Opts { password, authorized: client_key.public_key().clone(), refuse_forward, delay_direct });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("local addr").port();

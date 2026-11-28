@@ -311,6 +311,24 @@ void TestClosedSessionRefusesChannels() {
     CHECK(pf_test::ClosedByPeer(c.get()));
 }
 
+void TestTimedOutChannelIsClosedWhenItOpensLate() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw --delay-direct-ms 1500"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    UniqueSocket c, f;
+    CHECK(LoopbackPair(&c, &f));
+    CHECK_EQ(s->ForwardLocal(std::move(f), "127.0.0.1", echo.port(), 300), std::string(ssh_err::kTimeout));
+    CHECK(pf_test::ClosedByPeer(c.get()));
+    // The server opens the channel after the caller gave up; the client closes it rather than
+    // leaving it (and the server's connection to the target) open for the session's lifetime.
+    CHECK_UNTIL(srv.Count("direct_closed") == 1, 5000, "a channel that opened after the timeout was closed");
+    CHECK(s->Alive());
+}
+
 void TestCloseEndsOpenChannels() {
     pf_test::TcpEchoServer echo;
     CHECK(echo.Start());
@@ -359,5 +377,6 @@ int main() {
     run("stats count ended channels", TestStatsCountEndedChannels);
     run("a closed session refuses channels", TestClosedSessionRefusesChannels);
     run("close ends open channels", TestCloseEndsOpenChannels);
+    run("a timed-out channel is closed when it opens late", TestTimedOutChannelIsClosedWhenItOpensLate);
     return pf_test::TestExitCode();
 }

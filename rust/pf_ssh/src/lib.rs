@@ -195,15 +195,9 @@ pub unsafe extern "C" fn pf_ssh_forward_local(
             return PF_SSH_BAD_ARG;
         }
         let Some(rt) = runtime() else { return PF_SSH_INTERNAL };
-        // The timer is made inside block_on: tokio's timeout() needs the runtime's context when
-        // it is created, not only when it is polled.
-        let host = host.to_string();
-        rt.block_on(async move {
-            match tokio::time::timeout(ms(timeout_ms), s.inner.forward_local(client, host, port)).await {
-                Ok(code) => code,
-                Err(_) => PF_SSH_TIMEOUT,
-            }
-        })
+        // The timeout is applied inside the session's future: tokio's timers need the runtime's
+        // context when they are created, not only when they are polled.
+        rt.block_on(s.inner.forward_local(client, host.to_string(), port, ms(timeout_ms)))
     })
 }
 
