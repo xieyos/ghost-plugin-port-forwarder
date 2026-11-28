@@ -61,4 +61,11 @@ pf_ssh_stats SshSession::Stats() const {
     return st;
 }
 
+std::string SshSession::ForwardLocal(UniqueSocket client, const std::string& host, int port, uint32_t timeoutMs) {
+    if (port < 1 || port > 65535) return fwd_err::kInternal;  // `client` closes here
+    const int32_t rc = pf_ssh_forward_local(s_, static_cast<uintptr_t>(client.Release()), host.c_str(),
+                                            static_cast<uint16_t>(port), timeoutMs);
+    return SshCodeName(rc);
+}
+
 }  // namespace pf

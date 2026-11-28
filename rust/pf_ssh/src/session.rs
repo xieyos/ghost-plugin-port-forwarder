@@ -1,4 +1,4 @@
-//! One SSH session: handshake, host key, authentication, then channels (Tasks 4 and 5).
+//! One SSH session: handshake, host key, authentication, then channels (-L and -R).
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -38,7 +38,6 @@ enum Auth {
 }
 
 #[derive(Default)]
-#[allow(dead_code)] // written by the channel tasks
 struct Stats {
     up: AtomicU64,
     down: AtomicU64,
@@ -51,7 +50,7 @@ struct Shared {
     stats: Stats,
     tasks: Mutex<JoinSet<()>>,
     /// -R: (address, port) as the server reports them -> where to connect.
-    #[allow(dead_code)]
+    #[allow(dead_code)] // used by remote forwarding
     remotes: Mutex<HashMap<(String, u32), SocketAddr>>,
 }
 
@@ -71,7 +70,7 @@ struct HostKey {
 pub struct Handler {
     expected: String,
     hostkey: Arc<Mutex<HostKey>>,
-    #[allow(dead_code)] // used by Task 5's forwarded-tcpip handler
+    #[allow(dead_code)] // used by remote forwarding's forwarded-tcpip handler
     shared: Arc<Shared>,
 }
 
@@ -220,6 +219,26 @@ impl Session {
         }
     }
 
+    /// -L. Returns once the server has answered the channel request; the bytes then move in a
+    /// task of this session until either side ends (or the session closes).
+    pub async fn forward_local(&self, client: std::net::TcpStream, host: String, port: u16) -> i32 {
+        if client.set_nonblocking(true).is_err() {
+            return PF_SSH_INTERNAL;
+        }
+        let Ok(tcp) = TcpStream::from_std(client) else { return PF_SSH_INTERNAL };
+        let _ = tcp.set_nodelay(true);
+        // The originator is not the local client's address: the server learns nothing about
+        // who connected to the plugin's listener.
+        match self.handle.channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0).await {
+            Ok(channel) => {
+                spawn_pump(&self.shared, tcp, channel);
+                PF_SSH_OK
+            }
+            Err(_) if self.handle.is_closed() => PF_SSH_CLOSED,
+            Err(_) => PF_SSH_CHANNEL_REFUSED,
+        }
+    }
+
     pub async fn close(self) {
         let _ = tokio::time::timeout(
             Duration::from_millis(500),
@@ -228,4 +247,24 @@ impl Session {
         .await;
         self.shared.tasks.lock().unwrap().abort_all();
     }
+}
+
+/// Moves bytes between a TCP socket and a channel until both directions end. copy_bidirectional
+/// forwards each side's EOF to the other (half-close). Bytes are counted when the channel
+/// ends; "up" is toward the server.
+async fn pump(shared: Arc<Shared>, mut tcp: TcpStream, channel: russh::Channel<client::Msg>) {
+    let mut stream = channel.into_stream();
+    if let Ok((up, down)) = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await {
+        shared.stats.up.fetch_add(up, Relaxed);
+        shared.stats.down.fetch_add(down, Relaxed);
+    }
+    shared.stats.open.fetch_sub(1, Relaxed);
+}
+
+fn spawn_pump(shared: &Arc<Shared>, tcp: TcpStream, channel: russh::Channel<client::Msg>) {
+    shared.stats.open.fetch_add(1, Relaxed);
+    shared.stats.total.fetch_add(1, Relaxed);
+    let mut tasks = shared.tasks.lock().unwrap();
+    while tasks.try_join_next().is_some() {} // reap finished ones: the set does not grow without bound
+    tasks.spawn(pump(shared.clone(), tcp, channel));
 }

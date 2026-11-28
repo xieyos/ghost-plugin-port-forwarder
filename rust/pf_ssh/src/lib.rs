@@ -179,6 +179,35 @@ pub unsafe extern "C" fn pf_ssh_get_stats(s: *const pf_ssh_session, out: *mut pf
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn pf_ssh_forward_local(
+    s: *mut pf_ssh_session,
+    client: usize,
+    host: *const c_char,
+    port: u16,
+    timeout_ms: u32,
+) -> i32 {
+    let client = adopt(client); // owned from here
+    guard(move || {
+        let (Some(s), Some(client), Some(host)) = (s.as_ref(), client, c_str(host)) else {
+            return PF_SSH_BAD_ARG;
+        };
+        if host.is_empty() || host.len() > 253 || port == 0 || timeout_ms == 0 {
+            return PF_SSH_BAD_ARG;
+        }
+        let Some(rt) = runtime() else { return PF_SSH_INTERNAL };
+        // The timer is made inside block_on: tokio's timeout() needs the runtime's context when
+        // it is created, not only when it is polled.
+        let host = host.to_string();
+        rt.block_on(async move {
+            match tokio::time::timeout(ms(timeout_ms), s.inner.forward_local(client, host, port)).await {
+                Ok(code) => code,
+                Err(_) => PF_SSH_TIMEOUT,
+            }
+        })
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn pf_ssh_close(s: *mut pf_ssh_session) {
     if s.is_null() {
         return;

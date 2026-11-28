@@ -5,6 +5,7 @@
 // confirmed, or confirmed as another key, or a key that cannot be read, no credential is sent
 // -- the server reports zero authentication attempts.
 
+#include "echo_servers.h"
 #include "forward_common.h"
 #include "ssh_client.h"
 #include "ssh_test_server.h"
@@ -14,6 +15,7 @@
 #include <shellapi.h>
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -203,6 +205,130 @@ void TestServerGoneIsNotAlive() {
     CHECK_UNTIL(!s->Alive(), 5000, "a session whose server vanished reports so");
 }
 
+// A connected loopback pair: `nearEnd` stays with the test (the "local client"), `farEnd`
+// is what the forwarder would have accepted and hands to ForwardLocal.
+bool LoopbackPair(UniqueSocket* nearEnd, UniqueSocket* farEnd) {
+    pf_test::LoopbackListener l;
+    if (!pf_test::ListenLoopback(&l)) return false;
+    *nearEnd = pf_test::Connect(l.port);
+    farEnd->Reset(accept(l.sock, nullptr, nullptr));
+    return nearEnd->valid() && farEnd->valid();
+}
+
+std::unique_ptr<SshSession> OpenPw(pf_test::SshTestServer& srv) {
+    SshOpenResult r;
+    return SshSession::Open(pf_test::Connect(srv.port), Password("pw", srv.fingerprint), &r);
+}
+
+void TestForwardLocal() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+
+    UniqueSocket c1, f1;
+    CHECK(LoopbackPair(&c1, &f1));
+    CHECK_EQ(s->ForwardLocal(std::move(f1), "127.0.0.1", echo.port(), 5000), std::string());
+    CHECK(pf_test::RoundTrip(c1.get(), "through the ssh channel"));
+    const auto direct = srv.Events("direct");
+    CHECK_EQ(direct.size(), size_t{1});
+    if (direct.size() == 1) {
+        CHECK_EQ(direct[0]["host"].get<std::string>(), std::string("127.0.0.1"));
+        CHECK_EQ(direct[0]["port"].get<int>(), static_cast<int>(echo.port()));
+        CHECK_MSG(direct[0]["originHost"] == "127.0.0.1" && direct[0]["originPort"] == 0,
+                  "the server is not told who connected to the local listener");
+    }
+
+    // A name goes to the server as written; the server resolves it.
+    UniqueSocket c2, f2;
+    CHECK(LoopbackPair(&c2, &f2));
+    CHECK_EQ(s->ForwardLocal(std::move(f2), "localhost", echo.port(), 5000), std::string());
+    CHECK(pf_test::RoundTrip(c2.get(), "by name"));
+    const auto byName = srv.Events("direct");
+    CHECK(byName.size() == 2 && byName[1]["host"] == "localhost");
+
+    // Refused by the server: the code, and the local client is closed.
+    UniqueSocket c3, f3;
+    CHECK(LoopbackPair(&c3, &f3));
+    CHECK_EQ(s->ForwardLocal(std::move(f3), "no-such-host.invalid", 9, 5000), std::string(ssh_err::kChannelRefused));
+    CHECK(pf_test::ClosedByPeer(c3.get()));
+}
+
+void TestForwardLocalHalfClose() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    UniqueSocket c, f;
+    CHECK(LoopbackPair(&c, &f));
+    CHECK_EQ(s->ForwardLocal(std::move(f), "127.0.0.1", echo.port(), 5000), std::string());
+    CHECK(pf_test::SendAll(c.get(), "abc"));
+    CHECK(shutdown(c.get(), SD_SEND) == 0);
+    std::string got;
+    CHECK_MSG(pf_test::RecvUntilEof(c.get(), &got) && got == "abc",
+              "the client's EOF reaches the target, and the answer still comes back");
+}
+
+void TestStatsCountEndedChannels() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    UniqueSocket c, f;
+    CHECK(LoopbackPair(&c, &f));
+    CHECK_EQ(s->ForwardLocal(std::move(f), "127.0.0.1", echo.port(), 5000), std::string());
+    const std::string msg(10000, 'x');
+    CHECK(pf_test::RoundTrip(c.get(), msg));
+    CHECK_EQ(s->Stats().channels_open, 1u);
+    c.Reset();
+    CHECK_UNTIL(s->Stats().channels_open == 0, 5000, "the channel ended");
+    const pf_ssh_stats st = s->Stats();
+    CHECK_EQ(st.channels_total, uint64_t{1});
+    CHECK_EQ(st.bytes_up, uint64_t{10000});
+    CHECK_EQ(st.bytes_down, uint64_t{10000});
+}
+
+void TestClosedSessionRefusesChannels() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    srv.Kill();
+    CHECK_UNTIL(!s->Alive(), 5000, "the session saw the server go");
+    UniqueSocket c, f;
+    CHECK(LoopbackPair(&c, &f));
+    CHECK_EQ(s->ForwardLocal(std::move(f), "127.0.0.1", 9, 2000), std::string(ssh_err::kClosed));
+    CHECK(pf_test::ClosedByPeer(c.get()));
+}
+
+void TestCloseEndsOpenChannels() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    UniqueSocket c, f;
+    CHECK(LoopbackPair(&c, &f));
+    CHECK_EQ(s->ForwardLocal(std::move(f), "127.0.0.1", echo.port(), 5000), std::string());
+    CHECK(pf_test::RoundTrip(c.get(), "open"));
+    const ULONGLONG t0 = GetTickCount64();
+    s.reset();
+    CHECK(GetTickCount64() - t0 < 1500);
+    CHECK_MSG(pf_test::ClosedByPeer(c.get()), "closing the session ends its channels");
+}
+
 }  // namespace
 
 int main() {
@@ -228,5 +354,10 @@ int main() {
     run("bad arguments still close the socket", TestBadArgumentsStillCloseTheSocket);
     run("close is bounded", TestCloseIsBounded);
     run("server gone is not alive", TestServerGoneIsNotAlive);
+    run("forward local", TestForwardLocal);
+    run("forward local: half-close", TestForwardLocalHalfClose);
+    run("stats count ended channels", TestStatsCountEndedChannels);
+    run("a closed session refuses channels", TestClosedSessionRefusesChannels);
+    run("close ends open channels", TestCloseEndsOpenChannels);
     return pf_test::TestExitCode();
 }

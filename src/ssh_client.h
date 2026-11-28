@@ -67,6 +67,11 @@ public:
     bool Alive() const;
     pf_ssh_stats Stats() const;
 
+    // -L. "" once the server opened the channel (bytes then flow until either side ends);
+    // otherwise a code, and `client` is already closed. `host` is sent as written: a name is
+    // resolved by the server.
+    std::string ForwardLocal(UniqueSocket client, const std::string& host, int port, uint32_t timeoutMs);
+
 private:
     explicit SshSession(pf_ssh_session* s) : s_(s) {}
     pf_ssh_session* s_;
