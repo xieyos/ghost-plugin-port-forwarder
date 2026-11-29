@@ -1,0 +1,15 @@
+# The plugin's Rust code. pf_ssh is linked into port-forwarder.exe; pf_ssh_testserver is a
+# test-only executable and never ships. Built by Corrosion from CMakeLists.txt, always --locked.
+[workspace]
+members = ["pf_ssh", "pf_ssh_testserver"]
+resolver = "2"
+
+[workspace.dependencies]
+russh = { version = "=0.65.4", default-features = false, features = ["ring", "rsa"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+# panic stays "unwind": every C entry point catches a panic and answers PF_SSH_INTERNAL.

@@ -146,7 +146,7 @@ std::string ValidateRule(const Rule& r, const std::vector<std::string>& localAdd
 // Such a rule simply fails to bind when the engine starts it.
 std::string ValidateStoredRule(const Rule& r);
 
-// For the UI server (Task 6): the check for a rule being created or changed. `before` is
+// For the page's rule commands (app.cpp): the check for a rule being created or changed. `before` is
 // the stored rule it replaces, nullptr for a new rule. Membership in `localAddrs` is
 // required only when listen.addr is new or changed; otherwise (enable, disable, rename,
 // a new remote on an unchanged listen address) ValidateStoredRule applies -- a rule whose

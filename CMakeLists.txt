@@ -77,6 +77,28 @@ set_property(TARGET slint_cpp APPEND PROPERTY INTERFACE_LINK_LIBRARIES
   propsys shcore shell32 shlwapi synchronization uiautomationcore user32 userenv uxtheme version
   windowscodecs winmm ws2_32)
 
+# ---- pf_ssh: the SSH client (rust/pf_ssh, russh), a static library behind src/ssh_ffi.h ----
+# Corrosion comes with Slint (above). The Rust standard library is on the static CRT like
+# Slint's (-Ctarget-feature=+crt-static), and two Rust static libraries link into one /MT exe
+# without duplicate symbols (checked when this was designed). pf_ssh_testserver is a
+# test-only executable (tests/test_ssh_client.cpp) and never ships.
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
+                       CRATES pf_ssh pf_ssh_testserver
+                       LOCKED)
+corrosion_add_target_rustflags(pf_ssh "-Ctarget-feature=+crt-static")
+corrosion_add_target_rustflags(pf_ssh_testserver "-Ctarget-feature=+crt-static")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock")
+
+# The same for pf_ssh: the notices must name the russh that rust/Cargo.lock pins.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock" PF_RUST_LOCK)
+string(REGEX MATCH "name = \"russh\"\nversion = \"([0-9.]+)\"" _ "${PF_RUST_LOCK}")
+set(PF_RUSSH_VERSION "${CMAKE_MATCH_1}")
+string(FIND "${PF_NOTICES}" "russh ${PF_RUSSH_VERSION}" PF_RUSSH_NOTICE_AT)
+if(PF_RUSSH_VERSION STREQUAL "" OR PF_RUSSH_NOTICE_AT LESS 0)
+  message(FATAL_ERROR "THIRD_PARTY_NOTICES.txt does not name russh ${PF_RUSSH_VERSION}: run third_party/pf_ssh/notices.py")
+endif()
+
 # ---- The version has exactly one source: manifest.json -------------------------
 set(PF_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PF_MANIFEST}")
@@ -154,6 +176,7 @@ add_library(pf_core STATIC
   src/resolve.cpp
   src/rule_store.cpp
   src/rules.cpp
+  src/ssh_client.cpp
   src/tunnel_client.cpp
   src/ui_assets.cpp
   src/ui_server.cpp
@@ -162,7 +185,7 @@ target_include_directories(pf_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
   "${PF_GEN_DIR}")
-target_link_libraries(pf_core PUBLIC bcrypt iphlpapi ole32 shell32 winhttp ws2_32)
+target_link_libraries(pf_core PUBLIC bcrypt iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
 pf_strict(pf_core)
 
 # ---- pf_gui: the standalone window, the one part built against Slint (C++20) -----------

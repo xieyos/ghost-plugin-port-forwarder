@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Groundwork for SSH tunnels: an SSH client (russh) inside the plugin; no visible change yet.
+
 ## 1.0.1
 
 - Standalone, `port-forwarder.exe` now opens a native window (Slint) instead of a browser
