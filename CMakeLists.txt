@@ -177,6 +177,7 @@ add_library(pf_core STATIC
   src/resolve.cpp
   src/rule_store.cpp
   src/rules.cpp
+  src/secret_store.cpp
   src/ssh_client.cpp
   src/ssh_tunnels.cpp
   src/tunnel_client.cpp
@@ -187,7 +188,7 @@ target_include_directories(pf_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
   "${PF_GEN_DIR}")
-target_link_libraries(pf_core PUBLIC bcrypt iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
+target_link_libraries(pf_core PUBLIC bcrypt crypt32 iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
 pf_strict(pf_core)
 
 # ---- pf_gui: the standalone window, the one part built against Slint (C++20) -----------

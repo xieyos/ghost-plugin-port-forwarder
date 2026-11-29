@@ -193,7 +193,7 @@ bool IsCrtDll(const std::string& dll) {
 // System DLLs the plugin may import. Each is present on every Windows 10 1607+ x64 install.
 const std::set<std::string>& AllowedDlls() {
     static const std::set<std::string> allowed = {
-        "kernel32.dll", "advapi32.dll", "bcrypt.dll",   "iphlpapi.dll", "ole32.dll",
+        "kernel32.dll", "advapi32.dll", "bcrypt.dll",   "crypt32.dll",  "iphlpapi.dll", "ole32.dll",
         "shell32.dll",  "user32.dll",   "winhttp.dll",  "ws2_32.dll",   "mswsock.dll",
         // The standalone window (Slint, statically linked) and the Rust standard library
         // under it: windowing and GDI, DirectWrite for text, UI Automation for screen
