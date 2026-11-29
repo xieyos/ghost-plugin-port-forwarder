@@ -78,7 +78,9 @@ int32_t pf_ssh_forward_local(pf_ssh_session* s, uintptr_t client, const char* ho
 
 /* -R: asks the server to listen on bind_addr:bind_port (0 = the server picks; *bound_port
  * receives the port) and connects each forwarded connection to target_ip:target_port, an IP
- * literal. Returns once the server has answered, or after timeout_ms (0 = PF_SSH_BAD_ARG). */
+ * literal. Returns once the server has answered, or after timeout_ms (0 = PF_SSH_BAD_ARG).
+ * An (address, port) this session already forwards, or is asking for, is refused with
+ * PF_SSH_FORWARD_REFUSED before anything is sent. */
 int32_t pf_ssh_forward_remote(pf_ssh_session* s, const char* bind_addr, uint16_t bind_port,
                               const char* target_ip, uint16_t target_port, uint16_t* bound_port,
                               uint32_t timeout_ms);

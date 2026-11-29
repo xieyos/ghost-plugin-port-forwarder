@@ -408,6 +408,33 @@ void TestTwoRemotesEachToItsOwnTarget() {
     CHECK_EQ(echoB.Connections(), 2);
 }
 
+// A second -R on an (address, port) the session already forwards is refused before anything is
+// asked of the server: a server that granted it would overwrite the first forward's target.
+void TestDuplicateFixedForwardIsRefusedLocally() {
+    pf_test::TcpEchoServer echoA, echoB;
+    CHECK(echoA.Start());
+    CHECK(echoB.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    auto s = OpenPw(srv);
+    CHECK(s != nullptr);
+    if (!s) return;
+    int bound = 0;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", 0, "127.0.0.1", echoA.port(), &bound, 5000), std::string());
+    CHECK(bound > 0);
+    int again = -1;
+    CHECK_EQ(s->ForwardRemote("127.0.0.1", bound, "127.0.0.1", echoB.port(), &again, 5000),
+             std::string(ssh_err::kForwardRefused));
+    CHECK_EQ(again, 0);
+    CHECK_MSG(!pf_test::WaitUntil([&] { return srv.Count("forward_request") > 1; }, 500),
+              "the duplicate never reached the server");
+    UniqueSocket c = pf_test::Connect(bound);
+    CHECK(pf_test::RoundTrip(c.get(), "still to A"));
+    CHECK_EQ(echoA.Connections(), 1);
+    CHECK_EQ(echoB.Connections(), 0);
+    CHECK(s->Alive());
+}
+
 // A forwarded connection naming an (address, port) the client never registered is refused:
 // it reaches no target, not even the one registered for another port.
 void TestUnknownForwardedPortIsRefused() {
@@ -507,6 +534,7 @@ int main() {
     run("forward remote", TestForwardRemote);
     run("forward remote refused", TestForwardRemoteRefused);
     run("two remotes, each to its own target", TestTwoRemotesEachToItsOwnTarget);
+    run("duplicate fixed forward refused locally", TestDuplicateFixedForwardIsRefusedLocally);
     run("an unknown forwarded port is refused", TestUnknownForwardedPortIsRefused);
     run("a forward granted after the timeout is cancelled", TestLateForwardIsCancelled);
     run("channels the server opens unasked are refused", TestServerOpenedChannelsAreRefused);

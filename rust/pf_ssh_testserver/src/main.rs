@@ -130,6 +130,7 @@ impl server::Handler for Srv {
     }
 
     async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        emit(format!(r#"{{"event":"forward_request","address":{},"port":{}}}"#, q(address), *port));
         tokio::time::sleep(self.o.delay_forward).await; // --delay-forward-ms: a slow answer
         if self.o.refuse_forward {
             emit(format!(r#"{{"event":"forward","address":{},"port":{},"bound":0,"refused":true}}"#, q(address), *port));
