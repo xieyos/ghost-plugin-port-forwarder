@@ -198,7 +198,32 @@ void SetRows() {
         t.forwards.clear();
         many.push_back(t);
     }
-    CHECK_EQ(ValidateSshSet(many), std::string(ssh_cfg_err::kTooManyTunnels));
+    who.clear();
+    CHECK_EQ(ValidateSshSet(many, &who), std::string(ssh_cfg_err::kTooManyTunnels));
+    CHECK_EQ(who, many[16].id);
+
+    SshTunnel twinFwd = Good();
+    twinFwd.forwards[1].id = twinFwd.forwards[0].id;
+    who.clear();
+    CHECK_EQ(ValidateSshSet({twinFwd}, &who), std::string(rule_err::kDuplicateId));
+    CHECK_EQ(who, twinFwd.id);
+
+    SshTunnel twinListen = Good();
+    twinListen.forwards.push_back(LocalFwd("f_0000000000000003", "127.0.0.1", 8080));
+    CHECK_EQ(ValidateStoredSshTunnel(twinListen), std::string());
+    who.clear();
+    CHECK_EQ(ValidateSshSet({twinListen}, &who), std::string(rule_err::kListenConflict));
+    CHECK_EQ(who, twinListen.id);
+    SshTunnel twinAny = Good();
+    SshForward anyFwd = LocalFwd("f_0000000000000003", "0.0.0.0", 8080);
+    anyFwd.lanAck = true;
+    twinAny.forwards.push_back(anyFwd);
+    CHECK_EQ(ValidateSshSet({twinAny}), std::string(rule_err::kListenConflict));
+    SshTunnel twinOther = Good();
+    twinOther.forwards.push_back(LocalFwd("f_0000000000000003", "127.0.0.1", 8082));
+    CHECK_MSG(ValidateSshSet({twinOther}).empty(), "another port in the same tunnel is fine");
+    twinListen.enabled = false;
+    CHECK_MSG(ValidateSshSet({twinListen}).empty(), "a disabled tunnel listens nowhere");
 }
 
 void AcrossRows() {
@@ -264,6 +289,10 @@ void DocumentRows() {
     std::vector<SshTunnel> untouched = {Good()};
     CHECK_EQ(ParseTunnelDocument(bad, &untouched), std::string(ssh_cfg_err::kTargetNotLocal));
     CHECK_MSG(untouched.size() == 1, "out is untouched on failure");
+    SshTunnel twin = Good();
+    twin.forwards.push_back(LocalFwd("f_0000000000000003", "127.0.0.1", 8080));
+    CHECK_EQ(ParseTunnelDocument(TunnelDocumentToJson({twin}), &untouched), std::string(rule_err::kListenConflict));
+    CHECK_MSG(untouched.size() == 1 && untouched[0] == Good(), "out is untouched on a same-tunnel listen conflict");
 }
 
 void Ids() {

@@ -288,6 +288,16 @@ std::string ValidateSshSet(const std::vector<SshTunnel>& tunnels, std::string* o
     }
     for (size_t i = 0; i < tunnels.size(); ++i) {
         if (!tunnels[i].enabled) continue;
+        const std::vector<SshForward>& own = tunnels[i].forwards;
+        for (size_t ai = 0; ai < own.size(); ++ai) {
+            if (own[ai].dir != SshForwardDir::Local) continue;
+            for (size_t bi = 0; bi < ai; ++bi) {
+                if (own[bi].dir == SshForwardDir::Local &&
+                    ListenEndpointsOverlap(own[ai].addr, own[ai].port, own[bi].addr, own[bi].port)) {
+                    return fail(rule_err::kListenConflict, tunnels[i].id);
+                }
+            }
+        }
         for (size_t k = 0; k < i; ++k) {
             if (!tunnels[k].enabled) continue;
             for (const SshForward& a : tunnels[i].forwards) {
