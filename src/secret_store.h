@@ -47,6 +47,7 @@ public:
     bool Delete(const std::string& ref);
     // Deletes every k_<16 hex>.bin whose ref is not in `keep`, and every
     // k_<16 hex>.bin.tmp-<16 hex>. Touches no other name, no directory, no reparse point.
+    // (Those exclusions are about entries; the secrets directory itself is enumerated as-is.)
     // Returns how many files were removed.
     int Prune(const std::set<std::string>& keep);
 

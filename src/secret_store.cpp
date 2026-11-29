@@ -69,7 +69,8 @@ std::string SecretStore::Put(const std::string& value, std::string* code) {
     const std::wstring finalPath = dir_ + Utf8ToWide(ref) + L".bin";
     const std::wstring tmp = finalPath + L".tmp-" + Utf8ToWide(suffix);
     HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    bool ok = h != INVALID_HANDLE_VALUE;
+    const bool created = h != INVALID_HANDLE_VALUE;
+    bool ok = created;
     if (ok) {
         DWORD n = 0;
         ok = WriteFile(h, out.pbData, out.cbData, &n, nullptr) && n == out.cbData && FlushFileBuffers(h);
@@ -79,7 +80,8 @@ std::string SecretStore::Put(const std::string& value, std::string* code) {
     // No replace: the ref is fresh, so a file already there is a collision, not ours to overwrite.
     if (ok) ok = MoveFileExW(tmp.c_str(), finalPath.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
     if (!ok) {
-        DeleteFileW(tmp.c_str());
+        // Only a temporary this call created is ours to remove.
+        if (created) DeleteFileW(tmp.c_str());
         return fail(store_err::kIoError);
     }
     return ref;
