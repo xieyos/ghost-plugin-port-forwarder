@@ -39,6 +39,9 @@ pf_add_test(test_handshake unit
 pf_add_test(test_rules unit
   SOURCES test_rules.cpp)
 
+pf_add_test(test_ssh_tunnels unit
+  SOURCES test_ssh_tunnels.cpp)
+
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
 

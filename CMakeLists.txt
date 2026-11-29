@@ -178,6 +178,7 @@ add_library(pf_core STATIC
   src/rule_store.cpp
   src/rules.cpp
   src/ssh_client.cpp
+  src/ssh_tunnels.cpp
   src/tunnel_client.cpp
   src/ui_assets.cpp
   src/ui_server.cpp
