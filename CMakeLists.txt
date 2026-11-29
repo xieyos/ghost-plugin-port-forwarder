@@ -171,6 +171,7 @@ add_library(pf_core STATIC
   src/ghost_api.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
+  src/json_file_store.cpp
   src/local_addrs.cpp
   src/paths.cpp
   src/resolve.cpp

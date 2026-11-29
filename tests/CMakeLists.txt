@@ -42,6 +42,9 @@ pf_add_test(test_rules unit
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
 
+pf_add_test(test_json_file_store functional
+  SOURCES test_json_file_store.cpp)
+
 pf_add_test(test_local_addrs_filter unit
   SOURCES test_local_addrs_filter.cpp)
 
