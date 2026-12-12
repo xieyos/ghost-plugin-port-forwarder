@@ -169,6 +169,7 @@ add_library(pf_core STATIC
   src/forward_tcp.cpp
   src/forward_udp.cpp
   src/frp_tunnels.cpp
+  src/frpc_config.cpp
   src/ghost_api.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
