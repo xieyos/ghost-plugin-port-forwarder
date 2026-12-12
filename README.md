@@ -70,6 +70,31 @@ Tunnels live in `tunnels.json` in the data directory, next to `rules.json` and u
 
 A forward is `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` or `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`.
 
+### FRP tunnels (configuration only; the page comes later)
+
+The plugin can run [frp](https://github.com/fatedier/frp)'s client for you: one `frpc.exe` per server (frps), started, watched and stopped with the plugin.
+
+- **You bring `frpc.exe`**, version 0.72.0 or later, and give its full path on a local drive. The plugin does not contain it and never downloads it.
+- **Proxies** open a service of this machine or its network on the server: `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp`. The local target must be a **loopback or private IP address**, as for `-R`.
+- **Visitors** (`stcp`, `xtcp`) listen here and reach a proxy someone else registered under that name and secret. Their port cannot also be a TCP rule's or a `-L` forward's.
+- The connection to the server takes the same egress as a rule: direct, the active node, or a chosen node -- and through a node it is never retried directly. frpc itself only ever sees a loopback port of the plugin, which no other process can use. Hosted, a **direct** tunnel needs Ghost's `ghost.egress` permission.
+- `xtcp` is a direct connection between the two sides. It needs egress `direct` (`xtcp_needs_direct` otherwise), and frpc then asks its default public STUN server for this machine's address.
+- Adding or changing a proxy or visitor is handed to the running frpc; the others keep their connections. Anything else starts it anew.
+- A dropped connection is retried, by frpc or by the plugin after 1, 2, 4 ... up to 60 seconds. A refused token (`frp_login_failed`), a missing or too old `frpc.exe` (`frpc_missing`, `frpc_too_old`) or a missing secret is not retried until you save that tunnel again.
+- **Secrets** (the token, an `stcp` / `xtcp` key) are kept like the SSH ones and handed to frpc in its environment, never in a file. Like any process's environment, programs running as the same user can read it.
+- `tls` (on by default) encrypts the connection to the server; frpc does **not** check who the server is.
+
+They live in the same `tunnels.json`; frpc's own configuration and log are under `frp\<id>\` in the data directory.
+
+| Request | Effect |
+|---|---|
+| `GET api/state` | `frp`: the tunnels with their status, each proxy and visitor, and counters; secrets only as "set" |
+| `POST api/frp` | a new tunnel: `name`, `frpcPath`, `server {host, port}`, `token`, `tls`, `egress`, `proxies`, `visitors` |
+| `POST api/frp/<id>` | the whole tunnel, replaced; a `token` or `secret` left out keeps the stored one, `"token": ""` clears it |
+| `POST api/frp/<id>/enable`, `/disable`, `/delete` | |
+
+A proxy is `{"name", "type", "local": {host, port}}` with `"remotePort"` (`tcp`, `udp`), `"customDomains": [...]` and/or `"subdomain"` (`http`, `https`), or `"secret"` (`stcp`, `xtcp`). A visitor is `{"name", "type", "serverName", "secret", "listen": {addr, port}}`; a listen address other than 127.0.0.1 also needs `"lanAck": true`.
+
 ### Standalone
 
 Run `port-forwarder.exe` without Ghost (every [Release](https://github.com/xieyos/ghost-plugin-port-forwarder/releases/latest) carries it: one file, no installer, byte for byte the one inside the plugin package):
@@ -182,6 +207,31 @@ Windows 防火墙会在第一次监听时弹框：**只允许「专用网络」*
 | `POST api/ssh/<id>/hostkey/forget` | 删除该服务器的指纹，连它的隧道会重新询问 |
 
 一条转发写作 `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` 或 `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`。
+
+### FRP 隧道（目前只有配置，界面随后提供）
+
+插件可以替你运行 [frp](https://github.com/fatedier/frp) 的客户端：每台服务器（frps）一个 `frpc.exe`，由插件启动、看护和停止。
+
+- **`frpc.exe` 由你自备**，版本 0.72.0 或更高，填它在本地磁盘上的完整路径。插件不附带，也不会下载它。
+- **代理**把本机或局域网里的服务开到服务器上：`tcp`、`udp`、`http`、`https`、`stcp`、`xtcp`。本地目标必须是**回环或私网 IP 地址**，与 `-R` 相同。
+- **访问者**（`stcp`、`xtcp`）在本机监听，连到别人用同一个名字和密钥登记的代理。它的端口不能与 TCP 规则或 `-L` 转发重复。
+- 连服务器的出口与规则相同：直连、激活节点或指定节点；经节点失败时绝不回落直连。frpc 自己只看得到插件开的一个回环端口，其他进程用不了这个端口。托管运行时，**直连**的隧道需要 Ghost 的 `ghost.egress` 权限。
+- `xtcp` 是两端之间的直接连接，只能用于直连出口（否则 `xtcp_needs_direct`），并且 frpc 会向它默认的公共 STUN 服务器查询本机地址。
+- 增改代理或访问者会交给正在运行的 frpc，其余代理的连接不受影响；改别的则重新启动它。
+- 断线由 frpc 自己重连，或由插件按 1、2、4……最多 60 秒的间隔重启。令牌被拒（`frp_login_failed`）、`frpc.exe` 找不到或太旧（`frpc_missing`、`frpc_too_old`）、机密缺失时不重试，直到你重新保存这条隧道。
+- **机密**（令牌、`stcp` / `xtcp` 的密钥）的存法与 SSH 的相同，经环境变量交给 frpc，从不写进文件。与任何进程的环境变量一样，同一用户运行的程序读得到它。
+- `tls`（默认开启）加密到服务器的连接；frpc **不**核对服务器的身份。
+
+它们存在同一个 `tunnels.json`；frpc 自己的配置和日志在数据目录的 `frp\<id>\` 下。
+
+| 请求 | 作用 |
+|---|---|
+| `GET api/state` | `frp`：隧道及其状态、每个代理与访问者、计数；机密只显示「已设置」 |
+| `POST api/frp` | 新建隧道：`name`、`frpcPath`、`server {host, port}`、`token`、`tls`、`egress`、`proxies`、`visitors` |
+| `POST api/frp/<id>` | 整条替换；不带 `token` 或 `secret` 时沿用已存的，`"token": ""` 清除它 |
+| `POST api/frp/<id>/enable`、`/disable`、`/delete` | |
+
+一个代理写作 `{"name", "type", "local": {host, port}}`，另加 `"remotePort"`（`tcp`、`udp`）、`"customDomains": [...]` 与/或 `"subdomain"`（`http`、`https`），或 `"secret"`（`stcp`、`xtcp`）。一个访问者写作 `{"name", "type", "serverName", "secret", "listen": {addr, port}}`；监听地址不是 127.0.0.1 时还要 `"lanAck": true`。
 
 ### 独立运行
 

@@ -6,6 +6,11 @@
   through a Ghost node. Configured through the page's API (`api/ssh`) and kept in
   `tunnels.json`; the page itself comes in a later release. Credentials are stored with DPAPI;
   a server's host key must be confirmed once before any credential is sent.
+- FRP tunnels: expose local services on an frps (`tcp`, `udp`, `http`, `https`, `stcp`, `xtcp`)
+  and reach someone else's (`stcp` and `xtcp` visitors), with your own `frpc.exe` (0.72.0 or
+  later; the plugin neither ships nor downloads it). The connection to frps goes out directly or
+  through a Ghost node like everything else. Configured through the page's API (`api/frp`); the
+  page itself comes in a later release.
 
 ## 1.0.1
 

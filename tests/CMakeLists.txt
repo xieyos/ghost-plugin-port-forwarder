@@ -152,6 +152,17 @@ pf_add_test(test_app_frp integration
   DEPENDS pf_fake_frpc)
 set_tests_properties(test_app_frp PROPERTIES TIMEOUT 120)
 
+# The same against a real frpc and frps, which the developer brings (never downloaded, never in
+# CI): the test is registered only when their directory is given. It is always compiled.
+set(PF_REAL_FRP_DIR "" CACHE PATH "A directory with frpc.exe and frps.exe (0.72.0 or later) for test_real_frp")
+add_executable(test_real_frp test_real_frp.cpp)
+pf_strict(test_real_frp)
+target_link_libraries(test_real_frp PRIVATE pf_test_support)
+if(PF_REAL_FRP_DIR)
+  add_test(NAME test_real_frp COMMAND test_real_frp "${PF_REAL_FRP_DIR}")
+  set_tests_properties(test_real_frp PROPERTIES LABELS integration TIMEOUT 300)
+endif()
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)
