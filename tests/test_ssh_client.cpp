@@ -426,6 +426,7 @@ void TestDuplicateFixedForwardIsRefusedLocally() {
     CHECK_EQ(s->ForwardRemote("127.0.0.1", bound, "127.0.0.1", echoB.port(), &again, 5000),
              std::string(ssh_err::kForwardRefused));
     CHECK_EQ(again, 0);
+    CHECK_UNTIL(srv.Count("forward_request") == 1, 2000, "the first request is reported");
     CHECK_MSG(!pf_test::WaitUntil([&] { return srv.Count("forward_request") > 1; }, 500),
               "the duplicate never reached the server");
     UniqueSocket c = pf_test::Connect(bound);
