@@ -33,7 +33,7 @@ public:
     // inheritable handle that becomes the child's stdout and stderr. "" ; or frpc_missing,
     // frpc_start_failed, with the Win32 error in *win32.
     std::string Start(const std::wstring& exe, const std::wstring& args, const std::wstring& cwd,
-                      std::vector<wchar_t> env, HANDLE stdoutWrite, DWORD* win32);
+                      const std::vector<wchar_t>& env, HANDLE stdoutWrite, DWORD* win32);
     bool Resume();
     // 0 when nothing was started. The process handle is held, so the id is not reused meanwhile.
     DWORD pid() const { return pid_; }
@@ -65,8 +65,8 @@ struct AdminAnswer {
 AdminAnswer FrpcAdminGet(int port, const std::string& path, const std::string& user, const std::string& pass,
                          DWORD timeoutMs);
 
-// The process that listens on 127.0.0.1:<port> (IPv4), 0 when none does.
-DWORD LoopbackListenerPid(int port);
+// The process that listens on exactly addr:port (a strict IPv4; TCP), 0 when none does.
+DWORD ListenerPid(const std::string& addr, int port);
 // The process whose socket is 127.0.0.1:<localPort> connected to 127.0.0.1:<remotePort>, 0 when
 // there is none.
 DWORD LoopbackConnectionPid(int localPort, int remotePort);

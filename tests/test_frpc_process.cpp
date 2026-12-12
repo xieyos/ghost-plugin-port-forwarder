@@ -8,6 +8,7 @@
 #include "util_str.h"
 
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -110,7 +111,7 @@ void RunsAndEndsWithItsObject() {
         CHECK(pid != 0);
         CHECK_UNTIL(r.events.Count("login") == 1, 5000, "logged in");
         CHECK(r.p.Running());
-        CHECK_EQ(r.events.Of("start")[0].value("pid", 0), static_cast<int>(pid));
+        CHECK_EQ(r.events.Of("start").at(0).value("pid", 0), static_cast<int>(pid));
         CHECK_MSG(!pf_test::ProcessGone(pid), "alive");
     }
     CHECK_MSG(pf_test::ProcessGone(pid), "gone with the JobProcess");
@@ -182,7 +183,7 @@ void InheritsNothing() {
         Running r;
         CHECK_EQ(r.Start(frps.port()), std::string());
         CHECK_UNTIL(r.events.Count("start") == 1, 5000, "started");
-        CHECK_MSG(!r.events.Of("start")[0].value("probe", true), "the socket is not the child's");
+        CHECK_MSG(!r.events.Of("start").at(0).value("probe", true), "the socket is not the child's");
     }
     {
         // The redirected start, with the child run in full.
@@ -200,7 +201,7 @@ void InheritsNothing() {
         CHECK_EQ(p.Start(g_frpc, L"-c frpc.toml", dir.path(), Env(), wr, &e), std::string());
         CHECK(p.Resume());
         CHECK_UNTIL(events.Count("start") == 1, 5000, "started");
-        CHECK_MSG(!events.Of("start")[0].value("probe", true), "only the pipe is");
+        CHECK_MSG(!events.Of("start").at(0).value("probe", true), "only the pipe is");
         p.Kill();
         CloseHandle(rd);
         CloseHandle(wr);
@@ -213,8 +214,8 @@ void Admin() {
     CHECK(frps.Start());
     Running r;
     CHECK_EQ(r.Start(frps.port()), std::string());
-    CHECK_UNTIL(LoopbackListenerPid(r.adminPort) != 0, 5000, "the admin interface is up");
-    CHECK_EQ(LoopbackListenerPid(r.adminPort), r.p.pid());
+    CHECK_UNTIL(ListenerPid(kLoopbackAddr, r.adminPort) != 0, 5000, "the admin interface is up");
+    CHECK_EQ(ListenerPid(kLoopbackAddr, r.adminPort), r.p.pid());
     const AdminAnswer ok = FrpcAdminGet(r.adminPort, "/api/status", "u", "p", 1000);
     CHECK_EQ(ok.status, 200);
     CHECK_EQ(ok.body, std::string("{}"));
@@ -223,7 +224,7 @@ void Admin() {
     CHECK_EQ(r.events.Count("reload"), 1);
     r.p.Kill();
     CHECK_EQ(FrpcAdminGet(r.adminPort, "/api/status", "u", "p", 1000).status, 0);
-    CHECK_EQ(LoopbackListenerPid(r.adminPort), static_cast<DWORD>(0));
+    CHECK_EQ(ListenerPid(kLoopbackAddr, r.adminPort), static_cast<DWORD>(0));
 }
 
 void AdminAnswerIsBounded() {
@@ -232,7 +233,7 @@ void AdminAnswerIsBounded() {
     CHECK(frps.Start());
     Running r;
     CHECK_EQ(r.Start(frps.port()), std::string());
-    CHECK_UNTIL(LoopbackListenerPid(r.adminPort) != 0, 5000, "the admin interface is up");
+    CHECK_UNTIL(ListenerPid(kLoopbackAddr, r.adminPort) != 0, 5000, "the admin interface is up");
     const AdminAnswer a = FrpcAdminGet(r.adminPort, "/api/status", "u", "p", 1000);
     CHECK(a.status == 0 && a.body.empty());
 }
@@ -257,7 +258,11 @@ int wmain(int argc, wchar_t** argv) {
     CHECK(IsFrpcPath(WideToUtf8(g_frpc)));
     const auto run = [](const char* name, void (*fn)()) {
         std::printf("== %s\n", name);
-        fn();
+        try {
+            fn();
+        } catch (const std::exception& e) {
+            CHECK_MSG(false, e.what());  // an event that never came: the next rows still run
+        }
     };
     run("versions", Versions);
     run("not a program", NotAProgram);

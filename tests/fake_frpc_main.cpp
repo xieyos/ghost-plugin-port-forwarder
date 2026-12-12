@@ -11,6 +11,7 @@
 //   PF_FAKE_FRPC_EVENTS         a file that gets one JSON object per line
 //   PF_FAKE_FRPC_EXIT_AFTER_MS  exit with code 3 that long after the first login
 //   PF_FAKE_FRPC_RELOAD_FAILS   /api/reload answers 400
+//   PF_FAKE_FRPC_NO_ADMIN       no admin interface: its port stays free
 //   PF_FAKE_FRPC_BIG_BODY       /api/status answers 2 MB
 //   PF_FAKE_FRPC_PROBE_SOCKET   a handle value: is it a socket in this process?
 
@@ -214,6 +215,16 @@ pf::UniqueSocket Loopback(int port, bool listening) {
     return s;
 }
 
+// What a logged-in frpc does for its visitors: bindPort, as far as it is free.
+std::map<int, pf::UniqueSocket> g_visitors;
+void ListenForVisitors() {
+    std::lock_guard<std::mutex> lock(g_mu);
+    for (const json& v : g_config["visitors"]) {
+        pf::UniqueSocket& s = g_visitors[v["bindPort"].get<int>()];
+        if (!s) s = Loopback(v["bindPort"].get<int>(), true);
+    }
+}
+
 // One connection to the server. "OK", "BAD", or "" when it ended without an answer.
 std::string Login(SOCKET s, const std::string& token) {
     static const char kHex[] = "0123456789abcdef";
@@ -271,10 +282,13 @@ int wmain(int argc, wchar_t** argv) {
     Event(start);
 
     const std::string user = g_config.value("webServer.user", ""), pass = g_config.value("webServer.password", "");
-    pf::UniqueSocket admin = Loopback(g_config.value("webServer.port", 0), true);
-    if (!admin) Exit(1, std::string());
     const std::string auth = Base64(user + ":" + pass);
-    std::thread([&] { ServeAdmin(configPath, admin.get(), auth); }).detach();
+    pf::UniqueSocket admin;
+    if (Env("PF_FAKE_FRPC_NO_ADMIN").empty()) {
+        admin = Loopback(g_config.value("webServer.port", 0), true);
+        if (!admin) Exit(1, std::string());
+        std::thread([&] { ServeAdmin(configPath, admin.get(), auth); }).detach();
+    }
 
     bool first = true;
     for (;;) {
@@ -288,6 +302,7 @@ int wmain(int argc, wchar_t** argv) {
                 std::lock_guard<std::mutex> lock(g_mu);
                 g_loggedIn = true;
             }
+            ListenForVisitors();
             const std::string after = Env("PF_FAKE_FRPC_EXIT_AFTER_MS");
             if (first && !after.empty()) {
                 Sleep(static_cast<DWORD>(std::stoul(after)));

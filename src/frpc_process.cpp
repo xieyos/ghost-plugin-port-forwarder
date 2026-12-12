@@ -98,7 +98,7 @@ struct HttpHandle {
 }  // namespace
 
 std::string JobProcess::Start(const std::wstring& exe, const std::wstring& args, const std::wstring& cwd,
-                              std::vector<wchar_t> env, HANDLE stdoutWrite, DWORD* win32) {
+                              const std::vector<wchar_t>& env, HANDLE stdoutWrite, DWORD* win32) {
     Kill();
     *win32 = 0;
     const auto fail = [&](const char* code) {
@@ -131,7 +131,8 @@ std::string JobProcess::Start(const std::wstring& exe, const std::wstring& args,
     // A path has no quote in it (IsFrpcPath), so quoting it is enough.
     std::wstring cmd = L"\"" + exe + L"\" " + args;
     PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, stdoutWrite != nullptr, flags, env.data(),
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, stdoutWrite != nullptr, flags,
+                        const_cast<wchar_t*>(env.data()),
                         cwd.c_str(), &si.StartupInfo, &pi)) {
         const DWORD e = GetLastError();
         return fail(e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? frp_run_err::kMissing
@@ -262,10 +263,11 @@ AdminAnswer FrpcAdminGet(int port, const std::string& path, const std::string& u
     return a;
 }
 
-DWORD LoopbackListenerPid(int port) {
-    const DWORD lo = htonl(INADDR_LOOPBACK);
+DWORD ListenerPid(const std::string& addr, int port) {
+    IN_ADDR a = {};
+    if (InetPtonA(AF_INET, addr.c_str(), &a) != 1) return 0;
     return OwnerOf(TCP_TABLE_OWNER_PID_LISTENER, [&](const MIB_TCPROW_OWNER_PID& r) {
-        return r.dwLocalAddr == lo && HostPort(r.dwLocalPort) == port;
+        return r.dwLocalAddr == a.s_addr && HostPort(r.dwLocalPort) == port;
     });
 }
 
