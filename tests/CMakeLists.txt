@@ -33,14 +33,30 @@ function(pf_add_test name label)
   set_tests_properties(${name} PROPERTIES LABELS ${label} TIMEOUT 60)
 endfunction()
 
+# The port helper the tests below lean on.
+pf_add_test(test_port_reserve functional
+  SOURCES test_port_reserve.cpp)
+
 pf_add_test(test_handshake unit
   SOURCES test_handshake.cpp)
 
 pf_add_test(test_rules unit
   SOURCES test_rules.cpp)
 
+pf_add_test(test_ssh_tunnels unit
+  SOURCES test_ssh_tunnels.cpp)
+
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
+
+pf_add_test(test_json_file_store functional
+  SOURCES test_json_file_store.cpp)
+
+pf_add_test(test_secret_store functional
+  SOURCES test_secret_store.cpp)
+
+pf_add_test(test_tunnel_store functional
+  SOURCES test_tunnel_store.cpp)
 
 pf_add_test(test_local_addrs_filter unit
   SOURCES test_local_addrs_filter.cpp)
@@ -64,12 +80,14 @@ pf_add_test(test_request_registry unit
   SOURCES test_request_registry.cpp)
 
 # pf_ssh's own unit tests (cargo test). Not pf_add_test: there is no C++ source. The label is
-# set on the next line, never later.
+# set on the next line, never later. RUSTC is named: cargo is the toolchain's own, not rustup's
+# proxy, and a bare "rustc" would be the proxy -- which obeys the rust-toolchain file some crates
+# carry (ff: 1.85) and compiles part of the tree with another compiler.
 add_test(NAME test_pf_ssh_rust
          COMMAND "${Rust_CARGO_CACHED}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml"
                  --locked --release -p pf_ssh)
 set_tests_properties(test_pf_ssh_rust PROPERTIES LABELS unit TIMEOUT 900
-                     ENVIRONMENT "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-test;RUSTFLAGS=-Ctarget-feature=+crt-static")
+                     ENVIRONMENT "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-test;RUSTC=${Rust_COMPILER_CACHED};RUSTFLAGS=-Ctarget-feature=+crt-static")
 
 # The test-only SSH server (rust/pf_ssh_testserver) starts and speaks SSH; every SSH client
 # test leans on it.
@@ -83,6 +101,19 @@ pf_add_test(test_ssh_client integration
   ARGS "$<TARGET_FILE:pf_ssh_testserver>"
   DEPENDS cargo-build_pf_ssh_testserver)
 set_tests_properties(test_ssh_client PROPERTIES TIMEOUT 120)
+
+pf_add_test(test_ssh_manager integration
+  SOURCES test_ssh_manager.cpp
+  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
+  DEPENDS cargo-build_pf_ssh_testserver
+  LIBS pf_fake_ghost)
+set_tests_properties(test_ssh_manager PROPERTIES TIMEOUT 120)
+
+pf_add_test(test_app_ssh integration
+  SOURCES test_app_ssh.cpp
+  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
+  DEPENDS cargo-build_pf_ssh_testserver)
+set_tests_properties(test_app_ssh PROPERTIES TIMEOUT 120)
 
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp

@@ -142,7 +142,7 @@ void EveryCodeHasText(const std::string& js) {
         const char* ns;
     };
     const Source sources[] = {
-        {L"rules.h", "rule_err"},         {L"rule_store.h", "store_err"}, {L"forward_common.h", "fwd_err"},
+        {L"rules.h", "rule_err"},         {L"json_file_store.h", "store_err"},{L"forward_common.h", "fwd_err"},
         {L"forward_common.h", "rule_status"}, {L"tunnel_client.h", "tunnel_err"}, {L"ghost_api.h", "api_err"},
         {L"ui_server.h", "ui_err"},       {L"app.h", "app_err"},
     };

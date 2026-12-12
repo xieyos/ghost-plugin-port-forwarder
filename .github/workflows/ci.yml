@@ -19,7 +19,7 @@ jobs:
       # The public SDK whose packer the packing check runs -- the same commit release.yml
       # packs and signs with (tests/check_workflows.py keeps the two equal).
       SDK_REPO: liliBestCoder/ghost-plugin-sdk
-      SDK_REF: bb0c51dc64587e0dbe898fd554593eb28438a11a
+      SDK_REF: af79bfe5d17ba87ce6a216806a4a5be5a5c57ec0
       # The Rust toolchain that builds Slint -- the same one release.yml builds with
       # (tests/check_workflows.py keeps the two equal).
       RUSTUP_TOOLCHAIN: '1.97.0'

@@ -58,6 +58,11 @@ bool EnsureDirectory(const std::wstring& dir, std::string* error) {
     return true;
 }
 
+std::string FileNameOf(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L"\\/");
+    return WideToUtf8(slash == std::wstring::npos ? path : path.substr(slash + 1));
+}
+
 bool SamePath(const std::wstring& a, const std::wstring& b) {
     if (a.empty() || b.empty()) return false;
     if (a.size() > static_cast<size_t>(INT_MAX) || b.size() > static_cast<size_t>(INT_MAX)) return false;

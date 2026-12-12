@@ -133,7 +133,7 @@ jobs:
       # The public SDK and the commit whose tools/plugin packs and signs this release. A commit,
       # never a branch: the tool that signs a release must not change behind the maintainer's back.
       SDK_REPO: liliBestCoder/ghost-plugin-sdk
-      SDK_REF: bb0c51dc64587e0dbe898fd554593eb28438a11a
+      SDK_REF: af79bfe5d17ba87ce6a216806a4a5be5a5c57ec0
       # The first Ghost with upstream.connect; gpkg.py refuses anything lower for this manifest.
       MIN_APP_VERSION: 1.2.1
     steps:

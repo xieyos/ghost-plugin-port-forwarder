@@ -450,16 +450,20 @@ async fn request_forward(
 ) -> (i32, u16) {
     let key = |p: u32| (bind_addr.to_string(), p);
     let fixed = u32::from(bind_port);
-    // Only an entry this call inserted is removed on failure: an existing forward on the same
-    // address and port keeps its target.
-    let inserted = fixed != 0 && {
+    // Only an entry this call inserted is removed on failure. A fixed (address, port) that is
+    // already registered -- forwarded, or being asked for -- is refused here, before anything
+    // is sent: a server that granted the duplicate would overwrite the first forward's target,
+    // and withdrawing a late grant would cancel the first forward's listener.
+    let inserted = if fixed == 0 {
+        false
+    } else {
         let mut remotes = shared.remotes.lock().unwrap();
         match remotes.entry(key(fixed)) {
             std::collections::hash_map::Entry::Vacant(v) => {
                 v.insert(target);
                 true
             }
-            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Occupied(_) => return (PF_SSH_FORWARD_REFUSED, 0),
         }
     };
     let unregister = || {

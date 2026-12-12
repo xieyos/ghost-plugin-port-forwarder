@@ -164,6 +164,10 @@ std::string ValidateRuleChange(const Rule* before, const Rule& after, const std:
 // involved, for the page to point at.
 std::string ValidateSet(const std::vector<Rule>& rules, std::string* offendingId = nullptr);
 
+// Two TCP or UDP listen endpoints collide: one port, and equal addresses or either is 0.0.0.0
+// (it binds every interface). ValidateSet and the SSH checks (ssh_tunnels.h) use this one rule.
+bool ListenEndpointsOverlap(const std::string& addrA, int portA, const std::string& addrB, int portB);
+
 // The whole document: v == 1, rules an array, every rule ParseRule + ValidateStoredRule,
 // then ValidateSet. On failure `out` is left untouched.
 std::string ParseRuleDocument(const json& doc, std::vector<Rule>* out);

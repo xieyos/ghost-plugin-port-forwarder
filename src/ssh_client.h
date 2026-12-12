@@ -76,6 +76,8 @@ public:
     // receives it, and is 0 on any failure) and connects each forwarded connection to
     // targetIp:targetPort -- an IP literal, never a name. A forward the server grants after
     // timeoutMs is cancelled at once: the caller has its ssh_timeout and nothing stays listening.
+    // An (address, port) this session already forwards, or is asking for, is refused with
+    // ssh_forward_refused before anything is sent.
     std::string ForwardRemote(const std::string& bindAddr, int bindPort, const std::string& targetIp, int targetPort,
                               int* boundPort, uint32_t timeoutMs);
 

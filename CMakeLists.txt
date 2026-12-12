@@ -80,8 +80,8 @@ set_property(TARGET slint_cpp APPEND PROPERTY INTERFACE_LINK_LIBRARIES
 # ---- pf_ssh: the SSH client (rust/pf_ssh, russh), a static library behind src/ssh_ffi.h ----
 # Corrosion comes with Slint (above). The Rust standard library is on the static CRT like
 # Slint's (-Ctarget-feature=+crt-static), and two Rust static libraries link into one /MT exe
-# without duplicate symbols (checked when this was designed). pf_ssh_testserver is a
-# test-only executable (tests/test_ssh_client.cpp) and never ships.
+# without duplicate symbols only because pf_ssh is built without LTO (rust/Cargo.toml says
+# why). pf_ssh_testserver is a test-only executable (tests/test_ssh_client.cpp) and never ships.
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
                        CRATES pf_ssh pf_ssh_testserver
                        LOCKED)
@@ -171,13 +171,21 @@ add_library(pf_core STATIC
   src/ghost_api.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
+  src/host_key_store.cpp
+  src/json_file_store.cpp
   src/local_addrs.cpp
   src/paths.cpp
   src/resolve.cpp
   src/rule_store.cpp
   src/rules.cpp
+  src/secret_store.cpp
+  src/ssh_api.cpp
   src/ssh_client.cpp
+  src/ssh_manager.cpp
+  src/ssh_tunnels.cpp
+  src/tcp_listener.cpp
   src/tunnel_client.cpp
+  src/tunnel_store.cpp
   src/ui_assets.cpp
   src/ui_server.cpp
 )
@@ -185,7 +193,7 @@ target_include_directories(pf_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
   "${PF_GEN_DIR}")
-target_link_libraries(pf_core PUBLIC bcrypt iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
+target_link_libraries(pf_core PUBLIC bcrypt crypt32 iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
 pf_strict(pf_core)
 
 # ---- pf_gui: the standalone window, the one part built against Slint (C++20) -----------

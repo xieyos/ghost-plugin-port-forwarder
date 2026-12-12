@@ -46,6 +46,7 @@ struct Opts {
     delay_forward: Duration,
     misreport_forwarded_port: bool,
     open_server_channels: bool,
+    drop_after: Option<Duration>,
 }
 
 struct Srv {
@@ -54,12 +55,32 @@ struct Srv {
     listeners: HashMap<(String, u32), tokio::task::AbortHandle>,
 }
 
+// A session's -R listeners close when it ends, as sshd's do: a client that reconnects can ask for
+// the same port again.
+impl Drop for Srv {
+    fn drop(&mut self) {
+        for (_, accepting) in self.listeners.drain() {
+            accepting.abort();
+        }
+    }
+}
+
 impl server::Handler for Srv {
     type Error = russh::Error;
 
     // --open-server-channels: once a client is in, try to open every channel kind a client
     // never asked for (everything but forwarded-tcpip) and report whether the client accepted.
     async fn auth_succeeded(&mut self, session: &mut Session) -> Result<(), Self::Error> {
+        // --drop-after-ms: end every session that long after it authenticated, the way a server
+        // restart or a network drop would. The client sees the session end and must reconnect.
+        if let Some(after) = self.o.drop_after {
+            let handle = session.handle();
+            tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                emit(r#"{"event":"dropped"}"#.to_string());
+                let _ = handle.disconnect(russh::Disconnect::ByApplication, String::new(), "en".to_string()).await;
+            });
+        }
         if self.o.open_server_channels {
             let handle = session.handle();
             tokio::spawn(async move {
@@ -130,6 +151,7 @@ impl server::Handler for Srv {
     }
 
     async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        emit(format!(r#"{{"event":"forward_request","address":{},"port":{}}}"#, q(address), *port));
         tokio::time::sleep(self.o.delay_forward).await; // --delay-forward-ms: a slow answer
         if self.o.refuse_forward {
             emit(format!(r#"{{"event":"forward","address":{},"port":{},"bound":0,"refused":true}}"#, q(address), *port));
@@ -189,6 +211,7 @@ async fn main() {
     let misreport_forwarded_port = args.iter().any(|a| a == "--misreport-forwarded-port");
     let delay_forward = Duration::from_millis(arg("--delay-forward-ms").and_then(|v| v.parse().ok()).unwrap_or(0));
     let open_server_channels = args.iter().any(|a| a == "--open-server-channels");
+    let drop_after = arg("--drop-after-ms").and_then(|v| v.parse().ok()).map(Duration::from_millis);
 
     let mut rng = rand::rng();
     let host_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).expect("host key");
@@ -212,6 +235,7 @@ async fn main() {
         delay_forward,
         misreport_forwarded_port,
         open_server_channels,
+        drop_after,
     });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -238,6 +262,7 @@ async fn main() {
 
     loop {
         if let Ok((sock, _)) = listener.accept().await {
+            emit(r#"{"event":"connection"}"#.to_string());
             let config = config.clone();
             let o = opts.clone();
             tokio::spawn(async move {

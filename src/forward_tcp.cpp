@@ -1,6 +1,7 @@
 #include "forward_tcp.h"
 
 #include "dialer.h"
+#include "tcp_listener.h"
 #include "util_str.h"
 
 #include <winsock2.h>
@@ -443,27 +444,8 @@ void TcpForwarder::Start() {
         return;
     }
 
-    // Overlapped like every other socket here (accepted sockets inherit it): on a
-    // non-overlapped socket handle, blocking calls are serialised against each other.
-    UniqueSocket l(WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
-                              WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
-    int err = 0;
-    if (!l) {
-        err = WSAGetLastError();
-    } else {
-        BOOL one = TRUE;
-        sockaddr_in a = {};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(static_cast<u_short>(s.rule.listenPort));
-        if (setsockopt(l.get(), SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one),
-                       sizeof(one)) != 0 ||
-            InetPtonW(AF_INET, Utf8ToWide(s.rule.listenAddr).c_str(), &a.sin_addr) != 1 ||
-            bind(l.get(), reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || listen(l.get(), SOMAXCONN) != 0 ||
-            !SetNonBlocking(l.get())) {
-            err = WSAGetLastError();
-            if (err == 0) err = WSAEINVAL;
-        }
-    }
+    UniqueSocket l;
+    const int err = OpenTcpListener(s.rule.listenAddr, s.rule.listenPort, &l);
     if (err != 0) {
         const std::string detail = BindFailureDetail(err);
         s.SetStatus(rule_status::kBindFailed, detail);
