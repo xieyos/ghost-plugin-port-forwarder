@@ -135,6 +135,10 @@ pf_add_test(test_frpc_process integration
   ARGS "$<TARGET_FILE:pf_fake_frpc>"
   DEPENDS pf_fake_frpc)
 
+pf_add_test(test_frp_relay functional
+  SOURCES test_frp_relay.cpp
+  LIBS pf_fake_ghost)
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)
