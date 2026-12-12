@@ -221,6 +221,20 @@ bool ClassicReplace(const std::wstring& tmp, const std::wstring& target, DWORD* 
 
 }  // namespace
 
+const char* LoadStatusName(LoadStatus s) {
+    switch (s) {
+        case LoadStatus::Ok:
+            return "ok";
+        case LoadStatus::Missing:
+            return "missing";
+        case LoadStatus::Corrupt:
+            return "corrupt";
+        case LoadStatus::Unreadable:
+        default:
+            return "unreadable";
+    }
+}
+
 std::wstring DataFilePath(const std::wstring& dataDir, const std::wstring& fileName) {
     std::wstring p = dataDir;
     if (!p.empty() && p.back() != L'\\' && p.back() != L'/') p.push_back(L'\\');

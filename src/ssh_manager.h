@@ -57,6 +57,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -134,8 +135,9 @@ public:
     SshManager(const SshManager&) = delete;
     SshManager& operator=(const SshManager&) = delete;
 
-    // Does nothing after SignalStop().
-    void Apply(const std::vector<SshTunnel>& tunnels);
+    // Tunnels whose id is in `restart` are started anew even when unchanged and connected (their
+    // server's confirmed key was forgotten). Does nothing after SignalStop().
+    void Apply(const std::vector<SshTunnel>& tunnels, const std::set<std::string>& restart = {});
     // One entry per tunnel of the last Apply, in its order. Empty after Stop().
     std::vector<SshTunnelStatus> Snapshot() const;
     // Flags every supervisor and listener, ends the tunnel source's waits

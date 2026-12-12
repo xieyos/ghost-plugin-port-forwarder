@@ -59,6 +59,9 @@ enum class LoadStatus {
     Unreadable,  // exists but could not be opened or read; left alone
 };
 
+// "ok", "missing", "corrupt", "unreadable": the page's names.
+const char* LoadStatusName(LoadStatus s);
+
 // Judges a parsed document: "" = acceptable, otherwise the reason code.
 using DocValidator = std::function<std::string(const json& doc)>;
 

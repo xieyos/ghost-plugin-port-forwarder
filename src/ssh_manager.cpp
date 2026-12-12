@@ -536,7 +536,7 @@ void SshManager::PruneRetired() {
     retired_.swap(keep);
 }
 
-void SshManager::Apply(const std::vector<SshTunnel>& tunnels) {
+void SshManager::Apply(const std::vector<SshTunnel>& tunnels, const std::set<std::string>& restart) {
     if (stopRequested_.load()) return;
     std::lock_guard<std::mutex> lock(mu_);
     if (stopped_ || stopRequested_.load()) return;
@@ -557,8 +557,9 @@ void SshManager::Apply(const std::vector<SshTunnel>& tunnels) {
             next.push_back(std::move(e));
             continue;
         }
+        const bool anew = restart.count(t.id) != 0;
         for (Entry& o : old) {
-            if (o.conn && o.cfg.id == t.id && o.cfg == t && o.conn->StillTrying()) {
+            if (!anew && o.conn && o.cfg.id == t.id && o.cfg == t && o.conn->StillTrying()) {
                 e.conn = std::move(o.conn);
                 break;
             }

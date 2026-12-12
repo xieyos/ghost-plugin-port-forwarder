@@ -80,8 +80,8 @@ set_property(TARGET slint_cpp APPEND PROPERTY INTERFACE_LINK_LIBRARIES
 # ---- pf_ssh: the SSH client (rust/pf_ssh, russh), a static library behind src/ssh_ffi.h ----
 # Corrosion comes with Slint (above). The Rust standard library is on the static CRT like
 # Slint's (-Ctarget-feature=+crt-static), and two Rust static libraries link into one /MT exe
-# without duplicate symbols (checked when this was designed). pf_ssh_testserver is a
-# test-only executable (tests/test_ssh_client.cpp) and never ships.
+# without duplicate symbols only because pf_ssh is built without LTO (rust/Cargo.toml says
+# why). pf_ssh_testserver is a test-only executable (tests/test_ssh_client.cpp) and never ships.
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
                        CRATES pf_ssh pf_ssh_testserver
                        LOCKED)
@@ -179,6 +179,7 @@ add_library(pf_core STATIC
   src/rule_store.cpp
   src/rules.cpp
   src/secret_store.cpp
+  src/ssh_api.cpp
   src/ssh_client.cpp
   src/ssh_manager.cpp
   src/ssh_tunnels.cpp

@@ -103,6 +103,12 @@ pf_add_test(test_ssh_manager integration
   LIBS pf_fake_ghost)
 set_tests_properties(test_ssh_manager PROPERTIES TIMEOUT 120)
 
+pf_add_test(test_app_ssh integration
+  SOURCES test_app_ssh.cpp
+  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
+  DEPENDS cargo-build_pf_ssh_testserver)
+set_tests_properties(test_app_ssh PROPERTIES TIMEOUT 120)
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)
