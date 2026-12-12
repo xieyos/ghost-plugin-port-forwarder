@@ -124,6 +124,17 @@ pf_add_test(test_app_ssh integration
   DEPENDS cargo-build_pf_ssh_testserver)
 set_tests_properties(test_app_ssh PROPERTIES TIMEOUT 120)
 
+# frpc's stand-in (tests/fake_frpc_main.cpp): test-only, never ships. The plugin never ships the
+# real one either -- the user brings it.
+add_executable(pf_fake_frpc fake_frpc_main.cpp)
+pf_strict(pf_fake_frpc)
+target_link_libraries(pf_fake_frpc PRIVATE pf_test_support)
+
+pf_add_test(test_frpc_process integration
+  SOURCES test_frpc_process.cpp
+  ARGS "$<TARGET_FILE:pf_fake_frpc>"
+  DEPENDS pf_fake_frpc)
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)
