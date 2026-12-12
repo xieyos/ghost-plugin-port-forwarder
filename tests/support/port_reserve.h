@@ -11,6 +11,7 @@
 #include "rules.h"
 #include "test_support.h"
 
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <set>
@@ -38,34 +39,74 @@ inline std::set<int>& HandedPorts() {
     return handed;
 }
 
+// A socket of `type` (SOCK_STREAM or SOCK_DGRAM) bound to 127.0.0.1:<port>; 0 lets the system
+// choose. INVALID_SOCKET when it cannot be bound (WSAGetLastError() says why).
+inline SOCKET BindLoopbackPort(int type, int port) {
+    SOCKET s = WSASocketW(AF_INET, type, type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP, nullptr, 0,
+                          WSA_FLAG_NO_HANDLE_INHERIT);
+    if (s == INVALID_SOCKET) return s;
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(static_cast<u_short>(port));
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
+        const int e = WSAGetLastError();
+        closesocket(s);
+        WSASetLastError(e);
+        return INVALID_SOCKET;
+    }
+    return s;
+}
+
+// The port `s` is bound to, 0 when it cannot be read.
+inline int BoundPort(SOCKET s) {
+    sockaddr_in a = {};
+    int len = sizeof(a);
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&a), &len) != 0) return 0;
+    return ntohs(a.sin_port);
+}
+
 }  // namespace detail
 
-// 0 when no port could be reserved.
+// 0 when no port could be reserved; stderr then says why. The two protocols take turns at
+// letting the system choose: it hands out ports one after the other, so a search led by one
+// protocol alone can spend every attempt inside a block that is taken for the other.
 inline int ReservePort() {
     std::lock_guard<std::mutex> lock(detail::ReserveMu());
+    int lastError = 0;
     for (int attempt = 0; attempt < 100; ++attempt) {
-        LoopbackListener l;
-        if (!ListenLoopback(&l)) return 0;
-        const int port = l.port;
-        if (detail::HandedPorts().count(port) != 0) continue;
-        SOCKET u = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
-        if (u == INVALID_SOCKET) return 0;
-        sockaddr_in a = {};
-        a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        a.sin_port = htons(static_cast<u_short>(port));
-        if (bind(u, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0) {
-            closesocket(u);
-            continue;  // UDP is taken on this number: pick another
+        const bool tcpLeads = attempt % 2 == 0;
+        const int leadType = tcpLeads ? SOCK_STREAM : SOCK_DGRAM;
+        SOCKET lead = detail::BindLoopbackPort(leadType, 0);
+        if (lead == INVALID_SOCKET) {
+            lastError = WSAGetLastError();
+            continue;
+        }
+        const int port = detail::BoundPort(lead);
+        if (port == 0 || detail::HandedPorts().count(port) != 0) {
+            closesocket(lead);
+            continue;
+        }
+        SOCKET other = detail::BindLoopbackPort(tcpLeads ? SOCK_DGRAM : SOCK_STREAM, port);
+        if (other == INVALID_SOCKET) {  // the number is taken for the other protocol
+            lastError = WSAGetLastError();
+            closesocket(lead);
+            continue;
         }
         detail::Held h;
-        h.tcp = l.sock;
-        h.udp = u;
-        l.sock = INVALID_SOCKET;  // kept, not closed
+        h.tcp = tcpLeads ? lead : other;
+        h.udp = tcpLeads ? other : lead;
+        if (listen(h.tcp, SOMAXCONN) != 0) {
+            lastError = WSAGetLastError();
+            closesocket(h.tcp);
+            closesocket(h.udp);
+            continue;
+        }
         detail::HeldPorts()[port] = h;
         detail::HandedPorts().insert(port);
         return port;
     }
+    std::fprintf(stderr, "ReservePort: no port free for both TCP and UDP (last error %d)\n", lastError);
     return 0;
 }
 

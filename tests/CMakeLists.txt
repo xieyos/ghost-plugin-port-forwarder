@@ -33,6 +33,10 @@ function(pf_add_test name label)
   set_tests_properties(${name} PROPERTIES LABELS ${label} TIMEOUT 60)
 endfunction()
 
+# The port helper the tests below lean on.
+pf_add_test(test_port_reserve functional
+  SOURCES test_port_reserve.cpp)
+
 pf_add_test(test_handshake unit
   SOURCES test_handshake.cpp)
 
