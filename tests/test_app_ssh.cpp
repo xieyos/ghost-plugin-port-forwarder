@@ -272,6 +272,61 @@ void TestCorruptTunnelsFileAtStart() {
     CHECK(aside);
 }
 
+// tunnels.json renamed aside can be put back by the user: while a renamed copy is there, the
+// secrets it refers to are kept, however often the plugin starts. Without one, they are pruned.
+void TestSecretsOutliveACorruptFile() {
+    pf_test::ScopedTempDir dir;
+    auto start = [&] {
+        AppOptions o;
+        o.dataDir = dir.path();
+        o.localAddrs = [] { return std::vector<std::string>{}; };
+        auto app = std::make_unique<App>(o);
+        app->LoadRules();
+        app->StartEngine();
+        return app;
+    };
+    UiRequest add;
+    add.method = "POST";
+    add.path = "api/ssh";
+    json body = NewTunnelBody(22);
+    body["enabled"] = false;
+    add.body = body.dump();
+    CHECK_EQ(start()->Handle(add).status, 200);
+    CHECK_EQ(CountSecretFiles(dir.path()), 1);
+    { std::ofstream(dir.path() + L"\\tunnels.json") << "not json"; }
+    start();  // renamed aside
+    start();  // no tunnels.json any more: "missing", not "corrupt"
+    CHECK_EQ(CountSecretFiles(dir.path()), 1);
+    body["auth"]["secret"] = "other";
+    add.body = body.dump();
+    CHECK_EQ(start()->Handle(add).status, 200);
+    start();  // a new tunnels.json that knows nothing of the old secret
+    CHECK_EQ(CountSecretFiles(dir.path()), 2);
+    for (const auto& e : std::filesystem::directory_iterator(dir.path())) {
+        if (e.path().filename().wstring().rfind(L"tunnels.json.corrupt-", 0) == 0) std::filesystem::remove(e.path());
+    }
+    start();
+    CHECK_MSG(CountSecretFiles(dir.path()) == 1, "the copy is gone: what nothing refers to is pruned");
+}
+
+// Saving a tunnel the server refused is the user's "try again", even when nothing in it changed;
+// saving another tunnel is not.
+void TestSavingARefusedTunnelRetriesIt() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password something-else"));
+    AppRig rig;
+    const std::string id = ParseJsonNoThrow(rig.Post("api/ssh", NewTunnelBody(srv.port)).body).value("id", "");
+    CHECK_UNTIL(rig.Tunnel(id).value("status", "") == ssh_err::kHostkeyUnconfirmed, 5000, "unconfirmed");
+    rig.Post("api/ssh/" + id + "/hostkey/confirm", json{{"fingerprint", srv.fingerprint}});
+    CHECK_UNTIL(rig.Tunnel(id).value("status", "") == ssh_err::kAuthFailed, 5000, "refused");
+    json other = NewTunnelBody(srv.port);
+    other["enabled"] = false;
+    CHECK_EQ(rig.Post("api/ssh", other).status, 200);
+    CHECK_MSG(!pf_test::WaitUntil([&] { return srv.Count("auth") > 1; }, 1000), "another tunnel's save is no retry");
+    CHECK_EQ(rig.Post("api/ssh/" + id, NewTunnelBody(srv.port, "")).status, 200);
+    CHECK_UNTIL(srv.Count("auth") == 2, 5000, "its own save is");
+}
+
 void TestAppStopIsBounded() {
     pf_test::SshTestServer srv;
     CHECK(srv.Start(g_server, L"--password s3cret-7c1d-not-on-disk"));
@@ -311,6 +366,8 @@ int main() {
     run("confirm and forget the host key", TestConfirmAndForgetTheHostKey);
     run("routing and methods", TestRoutingAndMethods);
     run("corrupt tunnels file at start", TestCorruptTunnelsFileAtStart);
+    run("secrets outlive a corrupt file", TestSecretsOutliveACorruptFile);
+    run("saving a refused tunnel retries it", TestSavingARefusedTunnelRetriesIt);
     run("app stop is bounded", TestAppStopIsBounded);
     return pf_test::TestExitCode();
 }

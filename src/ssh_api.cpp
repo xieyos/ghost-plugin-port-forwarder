@@ -94,7 +94,7 @@ void SshApi::Log(LogLevel level, const std::string& text, const std::string& tun
 TunnelLoadResult SshApi::Load() {
     TunnelLoadResult r = store_.Load();
     keys_->Load();
-    if (r.status == LoadStatus::Ok || r.status == LoadStatus::Missing) {
+    if ((r.status == LoadStatus::Ok || r.status == LoadStatus::Missing) && !store_.HasCorruptCopy()) {
         std::set<std::string> keep;
         for (const SshTunnel& t : r.ssh) {
             keep.insert(t.secretRef);
@@ -289,7 +289,12 @@ UiResponse SshApi::Commit(const SshTunnel* before, SshTunnel after, const Given&
         tunnels_ = next;
     }
     Log(LogLevel::Info, std::string("ssh tunnel ") + what + ": " + after.name, after.id);
-    manager_->Apply(next);
+    // Saving a tunnel that stopped on a refusal is the user's "try again", changed or not.
+    std::set<std::string> restart;
+    for (const auto& s : manager_->Snapshot()) {
+        if (s.id == after.id && IsTerminalSshCode(s.status)) restart.insert(s.id);
+    }
+    manager_->Apply(next, restart);
     return Ok(after.id);
 }
 
@@ -328,7 +333,17 @@ UiResponse SshApi::Confirm(const std::string& id, const std::string& body) {
     const std::string code = keys_->Put(t.serverHost, t.serverPort, fp);
     if (!code.empty()) return Err(code == hostkey_err::kBadFingerprint ? 400 : StatusForCode(code), code);
     Log(LogLevel::Info, "ssh tunnel " + t.name + ": host key confirmed", id);
-    manager_->Apply(Tunnels());
+    // Every tunnel to that server that has no session: each was waiting for this answer, or is
+    // connecting with the one from before it.
+    const std::vector<SshTunnel> all = Tunnels();
+    std::set<std::string> restart;
+    for (const SshTunnel& x : all) {
+        if (HostKeyName(x.serverHost, x.serverPort) == HostKeyName(t.serverHost, t.serverPort)) restart.insert(x.id);
+    }
+    for (const auto& x : manager_->Snapshot()) {
+        if (x.status == ssh_status::kConnected) restart.erase(x.id);
+    }
+    manager_->Apply(all, restart);
     return Ok(id);
 }
 

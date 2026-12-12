@@ -91,10 +91,11 @@ struct SshConnShared {
         stop.store(true);
         if (stopEvent) SetEvent(stopEvent);
     }
-    // Whether Apply may keep this supervisor for an unchanged tunnel.
-    bool StillTrying() const {
+    // Whether Apply may keep this supervisor for an unchanged tunnel: always, unless it ended on
+    // an exception. One stopped on a terminal code is kept too, showing it.
+    bool Keepable() const {
         std::lock_guard<std::mutex> l(mu);
-        return status == ssh_status::kConnecting || status == ssh_status::kConnected || status == ssh_status::kRetrying;
+        return status != fwd_err::kInternal;
     }
 };
 
@@ -152,6 +153,12 @@ std::string Connect(SshConnShared& s, std::shared_ptr<SshSession>* out, std::str
             return ssh_run_err::kUnreachable;
         }
         return code;
+    }
+    // The tunnel may have been changed, disabled or deleted while the dial ran (a node dial has no
+    // cancel): then nothing is sent over the connection, least of all a credential.
+    if (s.stop.load()) {
+        wipe();
+        return ssh_err::kClosed;  // not shown: the supervisor sees the stop first
     }
     SshOpenResult r;
     std::unique_ptr<SshSession> session = SshSession::Open(std::move(sock), o, &r);
@@ -289,8 +296,8 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
             if (s.Sleep(wait)) break;
         }
     } catch (...) {
-        // Not "retrying": nothing retries any more, and StillTrying() must say so, or an
-        // unchanged Apply would keep this dead supervisor.
+        // Not "retrying": nothing retries any more, and Keepable() must say so, or an unchanged
+        // Apply would keep this dead supervisor.
         std::shared_ptr<SshSession> session;
         {
             std::lock_guard<std::mutex> l(s.mu);
@@ -559,7 +566,7 @@ void SshManager::Apply(const std::vector<SshTunnel>& tunnels, const std::set<std
         }
         const bool anew = restart.count(t.id) != 0;
         for (Entry& o : old) {
-            if (!anew && o.conn && o.cfg.id == t.id && o.cfg == t && o.conn->StillTrying()) {
+            if (!anew && o.conn && o.cfg.id == t.id && o.cfg == t && o.conn->Keepable()) {
                 e.conn = std::move(o.conn);
                 break;
             }

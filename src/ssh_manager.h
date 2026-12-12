@@ -24,11 +24,12 @@
 // closed at once and the reason is that forward's lastError. With a session, a thread per client
 // asks for the channel (at most kMaxSshOpensInFlight waiting); the bytes are then pf_ssh's.
 //
-// Apply(tunnels) matches by id. An unchanged tunnel (operator==) whose supervisor is still
-// trying (connecting, connected, retrying) keeps it; anything else -- changed, removed,
-// disabled, or stopped on a terminal code -- is stopped, and a new or changed enabled tunnel is
-// started. Applying the same tunnels again is therefore how a confirmed host key or a fixed
-// secret is retried.
+// Apply(tunnels, restart) matches by id. An unchanged tunnel (operator==) keeps its supervisor,
+// also one stopped on a terminal code: trying again is another login with credentials the server
+// refused, and must not happen because some other tunnel was edited. Anything changed, removed
+// or disabled is stopped, and a new or changed enabled tunnel is started. `restart` names the
+// tunnels to start anew although unchanged: the user saved one again, confirmed its host key or
+// forgot it.
 //
 // Stop: SignalStop() flags everything and returns at once (the App calls it before the engine's
 // Stop, so both run down in parallel); Stop() then waits until kSshStopBudgetMs after the first
@@ -135,8 +136,7 @@ public:
     SshManager(const SshManager&) = delete;
     SshManager& operator=(const SshManager&) = delete;
 
-    // Tunnels whose id is in `restart` are started anew even when unchanged and connected (their
-    // server's confirmed key was forgotten). Does nothing after SignalStop().
+    // See above. Does nothing after SignalStop().
     void Apply(const std::vector<SshTunnel>& tunnels, const std::set<std::string>& restart = {});
     // One entry per tunnel of the last Apply, in its order. Empty after Stop().
     std::vector<SshTunnelStatus> Snapshot() const;

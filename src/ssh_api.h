@@ -11,8 +11,9 @@
 // Secrets arrive in the body (auth.secret, auth.passphrase) and go straight to the SecretStore;
 // tunnels.json gets their refs. No answer ever carries a secret or a ref: api/state shows
 // "secretSet" / "passphraseSet". A secret is written only after every check passed, and deleted
-// again if the save fails; secrets nothing refers to are pruned at load (only when tunnels.json
-// loaded cleanly -- a corrupt file renamed aside may be restored by the user, refs and all).
+// again if the save fails; secrets nothing refers to are pruned at load -- only when tunnels.json
+// loaded cleanly and no tunnels.json.corrupt-* is left: the user may put that copy back, refs
+// and all.
 //
 // Host keys: confirm stores exactly the fingerprint the server offered on the last attempt, and
 // only while the tunnel is stopped on hostkey_unconfirmed. A changed key (hostkey_mismatch) can
@@ -69,7 +70,7 @@ public:
     SshApi(const SshApi&) = delete;
     SshApi& operator=(const SshApi&) = delete;
 
-    // tunnels.json and known_hosts.json; prunes unreferenced secrets after an Ok or Missing load.
+    // tunnels.json and known_hosts.json; prunes unreferenced secrets (see above).
     TunnelLoadResult Load();
     // SshManager::Apply of the loaded tunnels.
     void Start();

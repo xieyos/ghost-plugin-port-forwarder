@@ -89,6 +89,25 @@ SshTunnelStatus StatusOf(const SshManager& m, const std::string& id) {
 
 std::string StatusText(const SshManager& m, const std::string& id) { return StatusOf(m, id).status; }
 
+struct GhostRig {
+    pf_test::FakeGhost fg;
+    std::shared_ptr<GhostApi> api;
+    std::shared_ptr<TunnelClient> tc;
+    std::shared_ptr<TunnelSource> source;
+    GhostRig() {
+        CHECK(fg.Start());
+        GhostApiOptions o;
+        o.apiBase = fg.apiBase();
+        o.token = "tok-ssh";
+        api = std::make_shared<GhostApi>(o);
+        TunnelClientOptions to;
+        to.api = api.get();
+        to.permitted = true;
+        tc = std::make_shared<TunnelClient>(to);
+        source = std::make_shared<ClientTunnelSource>(api, tc, true);
+    }
+};
+
 void TestUnconfirmedStopsAndOffersTheKey() {
     pf_test::SshTestServer srv;
     CHECK(srv.Start(g_server, L"--password pw"));
@@ -112,10 +131,62 @@ void TestConfirmThenApplyConnects() {
     m.Apply({t});
     CHECK_UNTIL(StatusText(m, t.id) == ssh_err::kHostkeyUnconfirmed, 5000, "unconfirmed");
     CHECK_EQ(rig.keys->Put("127.0.0.1", srv.port, StatusOf(m, t.id).offeredFingerprint), std::string());
-    m.Apply({t});  // the same tunnel: stopped on a terminal code, so it starts again
+    m.Apply({t}, {t.id});  // stopped on a terminal code: named, so it starts again
     CHECK_UNTIL(StatusText(m, t.id) == ssh_status::kConnected, 5000, "connected after the key was confirmed");
     CHECK_EQ(srv.Count("auth"), 1);
     CHECK(rig.LogsAreClean("127.0.0.1", srv.port, srv.fingerprint));
+}
+
+// A tunnel stopped on a terminal code is not tried again because something else changed: each
+// try is a login with credentials the server already refused. Naming it is what retries it.
+void TestUnrelatedApplyDoesNotRetryATerminalTunnel() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    Rig rig;
+    CHECK_EQ(rig.keys->Put("127.0.0.1", srv.port, srv.fingerprint), std::string());
+    SshManager m(rig.Opts());
+    const SshTunnel t = rig.Tunnel("127.0.0.1", srv.port, "wrong");
+    m.Apply({t});
+    CHECK_UNTIL(StatusText(m, t.id) == ssh_err::kAuthFailed, 5000, "auth failed");
+    SshTunnel other = rig.Tunnel("127.0.0.1", 22, "x");
+    other.id = "s_0000000000000002";
+    other.enabled = false;
+    m.Apply({t, other});
+    CHECK_EQ(StatusText(m, t.id), std::string(ssh_err::kAuthFailed));
+    CHECK_MSG(!pf_test::WaitUntil([&] { return srv.Count("auth") > 1; }, 1000), "no second login");
+    m.Apply({t, other}, {t.id});
+    CHECK_UNTIL(srv.Count("auth") == 2, 5000, "named: tried again");
+}
+
+// A tunnel disabled while Ghost is still opening its connection: when the socket arrives, no
+// credential is sent over it any more.
+void TestDisabledDuringTheDialNeverLogsIn() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    GhostRig g;
+    g.fg.MapHost("ssh.example", static_cast<unsigned short>(srv.port));
+    HANDLE gate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    g.fg.SetTunnelGate(gate);
+    {
+        Rig rig;
+        CHECK_EQ(rig.keys->Put("ssh.example", 22, srv.fingerprint), std::string());
+        SshManagerOptions o = rig.Opts(/*egress=*/false);
+        o.tunnel = g.source;
+        SshManager m(o);
+        SshTunnel t = rig.Tunnel("ssh.example", 22, "pw");
+        t.egress = EgressKind::Active;
+        m.Apply({t});
+        CHECK_UNTIL(g.fg.TunnelsInProgress() == 1, 5000, "Ghost is opening the connection");
+        SshTunnel off = t;
+        off.enabled = false;
+        m.Apply({off});
+        SetEvent(gate);
+        CHECK_UNTIL(srv.Count("connection") == 1, 5000, "the connection arrives after all");
+        CHECK_MSG(!pf_test::WaitUntil([&] { return srv.Count("auth") > 0; }, 1000), "and nobody logs in over it");
+        m.Stop();
+    }
+    g.fg.SetTunnelGate(nullptr);
+    CloseHandle(gate);
 }
 
 void TestMismatchIsTerminal() {
@@ -222,25 +293,6 @@ void TestRemoteForwardSurvivesAReconnect() {
     CHECK_EQ(echo.Connections(), 2);
     CHECK(rig.LogsAreClean("127.0.0.1", srv.port, srv.fingerprint));
 }
-
-struct GhostRig {
-    pf_test::FakeGhost fg;
-    std::shared_ptr<GhostApi> api;
-    std::shared_ptr<TunnelClient> tc;
-    std::shared_ptr<TunnelSource> source;
-    GhostRig() {
-        CHECK(fg.Start());
-        GhostApiOptions o;
-        o.apiBase = fg.apiBase();
-        o.token = "tok-ssh";
-        api = std::make_shared<GhostApi>(o);
-        TunnelClientOptions to;
-        to.api = api.get();
-        to.permitted = true;
-        tc = std::make_shared<TunnelClient>(to);
-        source = std::make_shared<ClientTunnelSource>(api, tc, true);
-    }
-};
 
 void TestThroughTheActiveNode() {
     pf_test::SshTestServer srv;
@@ -554,6 +606,8 @@ int main() {
     };
     run("unconfirmed stops and offers the key", TestUnconfirmedStopsAndOffersTheKey);
     run("confirm then apply connects", TestConfirmThenApplyConnects);
+    run("unrelated apply does not retry a terminal tunnel", TestUnrelatedApplyDoesNotRetryATerminalTunnel);
+    run("disabled during the dial never logs in", TestDisabledDuringTheDialNeverLogsIn);
     run("mismatch is terminal", TestMismatchIsTerminal);
     run("wrong password is terminal", TestWrongPasswordIsTerminal);
     run("direct needs ghost.egress", TestDirectNeedsEgressPermission);

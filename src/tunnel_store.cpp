@@ -1,5 +1,7 @@
 #include "tunnel_store.h"
 
+#include <windows.h>
+
 #include <ctime>
 
 namespace pf {
@@ -14,6 +16,15 @@ std::string ValidateTunnelDoc(const json& doc) {
 TunnelStore::TunnelStore(std::wstring dataDir) : file_(std::move(dataDir), L"tunnels.json", ValidateTunnelDoc) {}
 
 bool TunnelStore::MayOverwrite() const { return file_.MayOverwrite(); }
+
+bool TunnelStore::HasCorruptCopy() const {
+    if (file_.FilePath().empty()) return false;
+    WIN32_FIND_DATAW fd;
+    const HANDLE h = FindFirstFileW((file_.FilePath() + L".corrupt-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() != ERROR_FILE_NOT_FOUND;  // unsure = there may be one
+    FindClose(h);
+    return true;
+}
 
 TunnelLoadResult TunnelStore::Load() { return Load(static_cast<long long>(std::time(nullptr))); }
 

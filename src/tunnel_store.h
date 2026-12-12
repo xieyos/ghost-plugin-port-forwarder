@@ -31,6 +31,8 @@ public:
     TunnelLoadResult Load();
     bool Save(const std::vector<SshTunnel>& ssh, std::string* code, std::string* detail = nullptr);
     bool MayOverwrite() const;
+    // A tunnels.json.corrupt-* exists: a file renamed aside, now or at an earlier start.
+    bool HasCorruptCopy() const;
 
 private:
     JsonFileStore file_;
