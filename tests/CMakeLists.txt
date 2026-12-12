@@ -146,6 +146,12 @@ pf_add_test(test_frp_manager integration
   LIBS pf_fake_ghost)
 set_tests_properties(test_frp_manager PROPERTIES TIMEOUT 120)
 
+pf_add_test(test_app_frp integration
+  SOURCES test_app_frp.cpp
+  ARGS "$<TARGET_FILE:pf_fake_frpc>"
+  DEPENDS pf_fake_frpc)
+set_tests_properties(test_app_frp PROPERTIES TIMEOUT 120)
+
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
   LIBS pf_fake_ghost)

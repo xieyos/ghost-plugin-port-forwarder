@@ -73,6 +73,16 @@ App::App(AppOptions opts) : opts_(std::move(opts)), store_(opts_.dataDir) {
     so.manager = opts_.sshManager;
     so.manager.stopBudgetMs = opts_.engineStopBudgetMs;
     ssh_ = std::make_unique<SshApi>(std::move(so));
+    FrpApiOptions fo;
+    fo.dataDir = opts_.dataDir;
+    fo.book = book_;
+    fo.tunnel = opts_.tunnel;
+    fo.egressPermitted = opts_.egressPermitted;
+    fo.log = opts_.log;
+    fo.localAddrs = [this] { return LocalAddrs(true); };
+    fo.manager = opts_.frpManager;
+    fo.manager.stopBudgetMs = opts_.engineStopBudgetMs;
+    frp_ = std::make_unique<FrpApi>(std::move(fo));
 }
 
 App::~App() { Stop(); }
@@ -110,6 +120,7 @@ void App::StartEngine() {
     }
     ApplyRules(Rules());
     ssh_->Start();
+    frp_->Start();
 }
 
 void App::ApplyRules(const std::vector<Rule>& rules) {
@@ -144,9 +155,11 @@ std::vector<RuleStatus> App::StatusesForPage() {
 void App::Stop() {
     stopping_.store(true);
     ++engineBusy_;
-    ssh_->SignalStop();  // first: SSH supervisors and listeners run down while the engine stops
+    ssh_->SignalStop();  // first: the tunnels run down while the engine stops
+    frp_->SignalStop();
     engine_->Stop();     // ends an Apply in progress early (engine.h)
     ssh_->Stop();        // within the same budget, counted from SignalStop
+    frp_->Stop();
     // Then wait out a write that passed its stopping_ check before it was set: after Stop()
     // returns, no write is between Save and Apply any more, so nothing is saved that the
     // shutdown does not know about. Bounded: the Apply in it returns at once now.
@@ -233,17 +246,19 @@ UiResponse App::Handle(const UiRequest& req) {
         if (action == "delete") return DeleteRule(id);
         return SetEnabled(id, action == "enable");
     }
-    if (p == "api/ssh" || p.compare(0, 8, "api/ssh/") == 0) return Ssh(req);
+    for (const std::string& root : {std::string("api/ssh"), std::string("api/frp")}) {
+        if (p == root || p.compare(0, root.size() + 1, root + "/") == 0) return Tunnels(req);
+    }
     return Err(404, ui_err::kNotFound);
 }
 
-UiResponse App::Ssh(const UiRequest& req) {
+UiResponse App::Tunnels(const UiRequest& req) {
     if (req.method != "POST") return Err(405, ui_err::kMethodNotAllowed);
     UiResponse refused;
     if (RefuseWrite(&refused)) return refused;
     std::lock_guard<std::mutex> w(writeMu_);
     if (RefuseWrite(&refused)) return refused;
-    return ssh_->Handle(req, Rules());
+    return req.path.compare(0, 7, "api/frp") == 0 ? frp_->Handle(req, Rules()) : ssh_->Handle(req, Rules());
 }
 
 UiResponse App::Asset(const std::string& name) {
@@ -310,6 +325,7 @@ UiResponse App::State() {
     }
     out["rules"] = list;
     out["ssh"] = ssh_->StateJson();
+    out["frp"] = frp_->StateJson();
     out["egressPermitted"] = opts_.egressPermitted;
     return JsonResponse(200, out);
 }

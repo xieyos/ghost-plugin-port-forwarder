@@ -168,6 +168,7 @@ add_library(pf_core STATIC
   src/engine.cpp
   src/forward_tcp.cpp
   src/forward_udp.cpp
+  src/frp_api.cpp
   src/frp_manager.cpp
   src/frp_relay.cpp
   src/frp_tunnels.cpp

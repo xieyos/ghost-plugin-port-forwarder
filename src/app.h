@@ -6,8 +6,8 @@
 // Routes, all under the UI server's /<prefix>/ (ui_server.h has the transport checks):
 //
 //   GET  ""                      index.html     GET app.js, app.css: the page
-//   GET  api/state               rules with status and counters, mode, store state; "ssh" (the
-//                                tunnels, ssh_api.h) and "egressPermitted"
+//   GET  api/state               rules with status and counters, mode, store state; "ssh" and
+//                                "frp" (the tunnels), "egressPermitted"
 //   GET  api/nodes[?refresh=1]   Ghost's upstream nodes (standalone: none, code needs_ghost)
 //   POST api/rules               a new rule (any id in the body is ignored; one is drawn here)
 //   POST api/rules/<id>          the whole rule, replaced
@@ -16,6 +16,9 @@
 //   POST api/ssh/<id>            the whole tunnel, replaced (an absent secret keeps the stored one)
 //   POST api/ssh/<id>/enable | disable | delete
 //   POST api/ssh/<id>/hostkey/confirm | forget      see ssh_api.h for all of api/ssh
+//   POST api/frp                 a new FRP tunnel (frp_tunnels.h; secrets in the body)
+//   POST api/frp/<id>            the whole tunnel, replaced (absent secrets keep the stored ones)
+//   POST api/frp/<id>/enable | disable | delete     see frp_api.h for all of api/frp
 //   POST api/quit                standalone: exit; hosted: 403 -- the host owns our lifetime
 //
 // Every write is judged here, never trusted from the page: ValidateRuleChange against this
@@ -26,10 +29,10 @@
 // read-modify-save-apply at a time).
 //
 // A listen port is one port, whichever file asks for it: a rule is also checked against the
-// enabled SSH tunnels' local forwards, and a tunnel against the rules.
+// enabled tunnels' -L forwards and frp visitors, and a tunnel against the rules.
 //
 // Errors answer {"error":"<code>"} (and "ruleId" when a set check names a rule, "tunnelId" when
-// the conflict is with an SSH tunnel; api/ssh's own codes are in ssh_api.h):
+// the conflict is with a tunnel; api/ssh's and api/frp's own codes are in ssh_api.h, frp_api.h):
 //   400  a rule_err code, bad_body (not a JSON object)
 //   404  rule_not_found, not_found
 //   405  method_not_allowed
@@ -43,6 +46,7 @@
 
 #include "engine.h"
 #include "forward_common.h"
+#include "frp_api.h"
 #include "rule_store.h"
 #include "rules.h"
 #include "ssh_api.h"
@@ -88,12 +92,13 @@ struct AppOptions {
     // The page's files. Null = LoadEmbeddedUiAsset.
     std::function<bool(const std::string&, UiAsset*)> assets;
     Clock* clock = nullptr;
-    DWORD engineStopBudgetMs = kEngineStopBudgetMs;  // the SSH tunnels' too: one budget, run down together
+    DWORD engineStopBudgetMs = kEngineStopBudgetMs;  // the tunnels' too: one budget, run down together
     // ghost.egress granted: the plugin may open its own outbound connections (a direct SSH
-    // tunnel). Standalone there is nobody to grant it, and nothing to refuse.
+    // or FRP tunnel). Standalone there is nobody to grant it, and nothing to refuse.
     bool egressPermitted = true;
     // Timeouts, keepalive, backoff (tests). App fills the rest.
     SshManagerOptions sshManager;
+    FrpManagerOptions frpManager;
 };
 
 class App {
@@ -103,16 +108,16 @@ public:
     App(const App&) = delete;
     App& operator=(const App&) = delete;
 
-    // RuleStore::Load, and the SSH tunnels' files. After this the API answers (before it: 503
+    // RuleStore::Load, and the tunnels' files. After this the API answers (before it: 503
     // starting). The caller logs the result; StartEngine logs a bad tunnels.json.
     LoadResult LoadRules();
-    // Engine::Apply of the loaded rules, and the SSH tunnels.
+    // Engine::Apply of the loaded rules, and the tunnels.
     void StartEngine();
 
     // The UI server's handler.
     UiResponse Handle(const UiRequest& req);
 
-    // Refuses writes from now on, then stops the engine and the SSH tunnels (both bounded by the
+    // Refuses writes from now on, then stops the engine and the tunnels (all bounded by the
     // same engineStopBudgetMs), then
     // waits for a write already past its check to finish (its Apply returns at once after the
     // engine stopped), so that when Stop() returns no rule change is half done.
@@ -128,7 +133,7 @@ private:
     UiResponse ReplaceRule(const std::string& id, const std::string& body);
     UiResponse SetEnabled(const std::string& id, bool enabled);
     UiResponse DeleteRule(const std::string& id);
-    UiResponse Ssh(const UiRequest& req);
+    UiResponse Tunnels(const UiRequest& req);  // api/ssh and api/frp
     UiResponse Quit();
     UiResponse Asset(const std::string& name);
 
@@ -153,6 +158,7 @@ private:
     std::unique_ptr<Engine> engine_;
     std::shared_ptr<TunnelBook> book_;  // tunnels.json and its secrets
     std::unique_ptr<SshApi> ssh_;
+    std::unique_ptr<FrpApi> frp_;
     TunnelLoadResult tunnelLoad_;  // LoadRules -> StartEngine, which logs it
 
     std::mutex writeMu_;

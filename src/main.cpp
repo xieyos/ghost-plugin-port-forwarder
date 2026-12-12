@@ -214,7 +214,7 @@ int RunHosted() {
     ao.dataDir = dataDir;
     ao.lang = hs.lang;
     ao.permitted = permitted;
-    // ghost.egress: the plugin's own outbound connections (a direct SSH tunnel). The OS does not
+    // ghost.egress: the plugin's own outbound connections (a direct SSH or FRP tunnel). The OS does not
     // enforce it, so the plugin does.
     ao.egressPermitted = hs.HasPermission(pf::kPermGhostEgress);
     ao.nodes = client;

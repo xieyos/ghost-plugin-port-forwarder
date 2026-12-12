@@ -37,6 +37,7 @@
 
 #include "forward_common.h"
 #include "frp_tunnels.h"
+#include "frpc_config.h"  // frp_run_err
 #include "secret_store.h"
 #include "tunnel_source.h"
 

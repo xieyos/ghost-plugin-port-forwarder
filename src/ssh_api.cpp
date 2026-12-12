@@ -1,5 +1,6 @@
 #include "ssh_api.h"
 
+#include "api_answer.h"
 #include "app.h"          // app_err::kBadBody
 #include "local_addrs.h"
 
@@ -8,31 +9,11 @@
 
 namespace pf {
 
+using namespace api_answer;
+
 namespace {
 
 const char kPlaceholderRef[] = "k_0000000000000000";  // stands in for a secret not written yet
-
-UiResponse JsonAnswer(int status, const json& body) {
-    UiResponse r;
-    r.status = status;
-    r.body = DumpSafe(body);
-    return r;
-}
-
-UiResponse Err(int status, const std::string& code, const std::string& tunnelId = std::string()) {
-    json j = json::object();
-    j["error"] = code;
-    if (!tunnelId.empty()) j["tunnelId"] = tunnelId;
-    return JsonAnswer(status, j);
-}
-
-UiResponse Ok(const std::string& id) { return JsonAnswer(200, json{{"ok", true}, {"id", id}}); }
-
-int StatusForCode(const std::string& code) {
-    if (code == store_err::kStoreLocked) return 409;
-    if (code == store_err::kIoError || code == store_err::kRngFailed || code == store_err::kBadDataDir) return 500;
-    return 400;
-}
 
 json LastErrorJson(const LastError& e) {
     if (e.code.empty()) return nullptr;
