@@ -8,10 +8,11 @@
 //   secrets   SecretStore::Get of every ref; into frpc's environment, then wiped here
 //   relay     a hidden loopback port (frp_relay.h); it dials frps over the tunnel's egress
 //   files     <dataDir>\frp\<id>\frpc.toml (frpc_config.h); the old frpc.log goes
-//   start     suspended, in its job; the relay is told its id; resumed
+//   start     suspended, in its job; the relay is told whose the job is; resumed
 //   watch     GET /api/status every pollMs (every kPollSliceMs until connected), only while the
-//             admin port's listener is frpc itself -- another process that took the port first
-//             would be handed the admin password
+//             admin port's listener is frpc's (in its job) -- another process that took the
+//             port first would be handed the admin password. Without one for adminWaitMs the
+//             attempt is over (frpc_no_admin): the next one picks another port
 // The admin user and password are drawn for each attempt.
 //
 // Connected means: the relay has a live link to frps, and frpc lists one of the tunnel's
@@ -32,7 +33,8 @@
 //
 // Logs say "frp tunnel <name> connected / disconnected (<code>) / failed (<code>), retrying /
 // stopped (<code>)" with {"tunnel": "<id>"} -- never the server, frpcPath, a secret, or anything
-// frpc printed. A proxy's error sentence is for the page only.
+// frpc printed. A proxy's error sentence is for the page only. A connection that comes and goes
+// is logged once a minute.
 #pragma once
 
 #include "forward_common.h"
@@ -93,6 +95,8 @@ struct FrpManagerOptions {
     DWORD pollMs = 2000;
     DWORD versionTimeoutMs = 5000;
     DWORD adminTimeoutMs = 1000;
+    DWORD reloadTimeoutMs = 3000;  // frpc answers once the reload is done
+    DWORD adminWaitMs = 10000;     // frpc without its admin interface for this long: started again
     DWORD stableMs = 60000;  // connected this long: the backoff starts over
     std::function<DWORD(int failures)> backoff;  // test seam; null = SshBackoffMs
 };

@@ -435,6 +435,66 @@ void ThePasswordGoesToFrpcOnly() {
     CHECK(!Is(m, ssh_status::kConnected));
 }
 
+// frpc.exe as a package manager installs it: a small launcher that runs the real one as its
+// child. The child is in the same job: the relay and the admin interface are its, and it ends
+// with the launcher.
+void ALauncherInFrontOfFrpc() {
+    pf_test::ScopedEnv launcher(L"PF_FAKE_FRPC_LAUNCHER", L"1");
+    pf_test::FakeFrps frps(kToken);
+    CHECK(frps.Start());
+    Rig rig;
+    const int port = pf_test::ReservePort();
+    pf_test::ReleasePort(port);
+    FrpManager m(rig.Opts());
+    FrpTunnel t = rig.Tunnel(frps.port());
+    t.visitors = {rig.Visitor("v", port)};
+    m.Apply({t});
+    CHECK_STATUS(m, 8000, ssh_status::kConnected);
+    CHECK_UNTIL(Status(m).visitors.at(0).status == rule_status::kListening, 5000, "its visitor, too");
+    const DWORD pid = rig.Pid(0);
+    CHECK(pid != 0 && !pf_test::ProcessGone(pid));
+    m.Stop();
+    CHECK_MSG(pf_test::ProcessGone(pid), "the child ends with the launcher");
+}
+
+// frpc runs but its admin interface is not there (someone else has the port): not shown as
+// "connecting" for good -- another attempt picks another port.
+void NoAdminInterface() {
+    pf_test::ScopedEnv none(L"PF_FAKE_FRPC_NO_ADMIN", L"1");
+    pf_test::FakeFrps frps(kToken);
+    CHECK(frps.Start());
+    Rig rig;
+    FrpManagerOptions o = rig.Opts();
+    o.adminWaitMs = 1000;
+    FrpManager m(o);
+    m.Apply({rig.Tunnel(frps.port())});
+    CHECK_UNTIL(rig.LogCount("failed (frpc_no_admin), retrying") == 1, 8000, "said");
+    CHECK_UNTIL(rig.events.Count("start") >= 2, 8000, "tried again");
+    const std::vector<json> starts = rig.events.Of("start");
+    CHECK(starts.at(0)["config"].value("webServer.port", 0) != starts.at(1)["config"].value("webServer.port", 0));
+}
+
+// A server that takes the login and drops the connection, again and again: one pair of lines a
+// minute, not one per round.
+void FlappingIsNotASpamSource() {
+    pf_test::FakeFrps frps(kToken);
+    CHECK(frps.Start());
+    Rig rig;
+    FrpManager m(rig.Opts());
+    m.Apply({rig.Tunnel(frps.port())});
+    CHECK_STATUS(m, 8000, ssh_status::kConnected);
+    for (int i = 0; i < 3; ++i) {
+        const int before = frps.Connections();
+        frps.DropAll();
+        CHECK_UNTIL(frps.Connections() > before, 5000, "back");
+        CHECK_MSG(pf_test::WaitUntil([&] { return Is(m, ssh_status::kRetrying, frp_run_err::kDisconnected); }, 3000),
+                  Describe(m).c_str());
+        CHECK_STATUS(m, 5000, ssh_status::kConnected);
+    }
+    CHECK_EQ(rig.LogCount("disconnected"), 1);
+    CHECK_EQ(rig.LogCount("home connected"), 2);
+}
+
 void RunDirectoriesGoWithTheirTunnel() {
     pf_test::FakeFrps frps(kToken);
     CHECK(frps.Start());
@@ -488,6 +548,9 @@ int wmain(int argc, wchar_t** argv) {
     run("the environment has no proxy", TheEnvironmentHasNoProxy);
     run("visitors only", VisitorsOnly);
     run("the password goes to frpc only", ThePasswordGoesToFrpcOnly);
+    run("a launcher in front of frpc", ALauncherInFrontOfFrpc);
+    run("no admin interface", NoAdminInterface);
+    run("flapping is not a spam source", FlappingIsNotASpamSource);
     run("run directories go with their tunnel", RunDirectoriesGoWithTheirTunnel);
     return pf_test::TestExitCode();
 }

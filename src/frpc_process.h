@@ -14,11 +14,15 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace pf {
+
+// Whether a process id is one of a frpc's own.
+using OwnsPid = std::function<bool(DWORD pid)>;
 
 class JobProcess {
 public:
@@ -38,6 +42,10 @@ public:
     // 0 when nothing was started. The process handle is held, so the id is not reused meanwhile.
     DWORD pid() const { return pid_; }
     HANDLE process() const { return process_; }
+    // Says whether a process is in the job: the one started here, or one it started -- frpc.exe
+    // may be a launcher (a package manager's shim) with the real frpc as its child. Usable from
+    // any thread and after this object is gone (then nobody is).
+    OwnsPid Membership() const;
     // False once it has exited (or none was started); *exitCode is then set.
     bool Running(DWORD* exitCode = nullptr) const;
     // Ends the whole job and waits for frpc itself, at most 1 s. Nothing to do twice.

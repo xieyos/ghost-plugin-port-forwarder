@@ -1,5 +1,5 @@
 // Functional: the hidden relay between frpc and frps (src/frp_relay.h) on real loopback sockets.
-// This process plays frpc: the relay is told its own id, or another one.
+// This process plays frpc: the relay is told that it is, or that another one is.
 
 #include "echo_servers.h"
 #include "fake_ghost.h"
@@ -27,13 +27,15 @@ FrpRelayOptions To(int port) {
     return o;
 }
 
+bool Us(DWORD pid) { return pid == GetCurrentProcessId(); }
+
 void TheAllowedProcessGetsThrough() {
     pf_test::TcpEchoServer echo;
     CHECK(echo.Start());
     FrpRelay r(To(echo.port()));
     CHECK(r.Start());
     CHECK(r.port() != 0);
-    r.AllowPid(GetCurrentProcessId());
+    r.Allow(Us);
     {
         UniqueSocket c = pf_test::Connect(r.port());
         CHECK(pf_test::RoundTrip(c.get(), "hello"));
@@ -61,8 +63,8 @@ void NobodyElseDoes() {
     FrpRelay r(To(echo.port()));
     CHECK(r.Start());
     UniqueSocket early = pf_test::Connect(r.port());
-    CHECK_MSG(pf_test::ClosedByPeer(early.get()), "nobody is allowed before AllowPid");
-    r.AllowPid(GetCurrentProcessId() + 4);
+    CHECK_MSG(pf_test::ClosedByPeer(early.get()), "nobody is allowed before Allow");
+    r.Allow([](DWORD pid) { return pid == GetCurrentProcessId() + 4; });
     UniqueSocket other = pf_test::Connect(r.port());
     CHECK_MSG(pf_test::ClosedByPeer(other.get()), "another process is allowed, not this one");
     CHECK_EQ(r.Get().refused, 2);
@@ -74,7 +76,7 @@ void AnUnreachableServer() {
     pf_test::ReleasePort(port);
     FrpRelay r(To(port));
     CHECK(r.Start());
-    r.AllowPid(GetCurrentProcessId());
+    r.Allow(Us);
     UniqueSocket c = pf_test::Connect(r.port());
     CHECK(pf_test::ClosedByPeer(c.get()));
     CHECK_EQ(r.Get().lastDialError, std::string(frp_run_err::kUnreachable));
@@ -102,7 +104,7 @@ void ThroughANode() {
     o.tunnel = source;
     FrpRelay r(o);
     CHECK(r.Start());
-    r.AllowPid(GetCurrentProcessId());
+    r.Allow(Us);
     {
         UniqueSocket c = pf_test::Connect(r.port());
         CHECK(pf_test::RoundTrip(c.get(), "through the node"));
@@ -133,7 +135,7 @@ void StopEndsLinks() {
     FrpRelay r(To(echo.port()));
     CHECK(r.Start());
     const int port = r.port();
-    r.AllowPid(GetCurrentProcessId());
+    r.Allow(Us);
     UniqueSocket c = pf_test::Connect(port);
     CHECK(pf_test::RoundTrip(c.get(), "x"));
     r.SignalStop();

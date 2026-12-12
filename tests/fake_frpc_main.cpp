@@ -12,6 +12,8 @@
 //   PF_FAKE_FRPC_EXIT_AFTER_MS  exit with code 3 that long after the first login
 //   PF_FAKE_FRPC_RELOAD_FAILS   /api/reload answers 400
 //   PF_FAKE_FRPC_NO_ADMIN       no admin interface: its port stays free
+//   PF_FAKE_FRPC_LAUNCHER       run as a package manager's shim does: start the same program as a
+//                               child, wait for it, exit with its code
 //   PF_FAKE_FRPC_BIG_BODY       /api/status answers 2 MB
 //   PF_FAKE_FRPC_PROBE_SOCKET   a handle value: is it a socket in this process?
 
@@ -247,6 +249,20 @@ std::string Login(SOCKET s, const std::string& token) {
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (!Env("PF_FAKE_FRPC_LAUNCHER").empty()) {
+        SetEnvironmentVariableW(L"PF_FAKE_FRPC_LAUNCHER", nullptr);
+        wchar_t self[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        std::wstring cmd = GetCommandLineW();
+        STARTUPINFOW si = {};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(self, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) return 9;
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        return static_cast<int>(code);
+    }
     if (argc == 2 && std::wstring(argv[1]) == L"-v") {
         const std::string v = Env("PF_FAKE_FRPC_VERSION");
         if (v == "hang") Sleep(60000);

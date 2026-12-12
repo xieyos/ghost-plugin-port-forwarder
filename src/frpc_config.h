@@ -28,6 +28,7 @@ constexpr const char* kMissing = "frpc_missing";           // no such file
 constexpr const char* kTooOld = "frpc_too_old";            // older than kMinFrpcVersion, or no version at all
 constexpr const char* kStartFailed = "frpc_start_failed";  // CreateProcess refused; detail: the Win32 error
 constexpr const char* kExited = "frpc_exited";             // detail: the exit code
+constexpr const char* kNoAdmin = "frpc_no_admin";          // its admin interface never came up (the port was taken)
 constexpr const char* kLoginFailed = "frp_login_failed";   // frps refused the token
 constexpr const char* kUnreachable = "frp_unreachable";    // the direct connection to frps failed
 }  // namespace frp_run_err

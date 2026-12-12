@@ -157,6 +157,23 @@ bool JobProcess::Resume() {
     return ok;
 }
 
+OwnsPid JobProcess::Membership() const {
+    HANDLE copy = nullptr;
+    // Query access only. It keeps the job object open, not its processes: Kill() ends those.
+    if (!job_ || !DuplicateHandle(GetCurrentProcess(), job_, GetCurrentProcess(), &copy, JOB_OBJECT_QUERY, FALSE, 0)) {
+        return [](DWORD) { return false; };
+    }
+    const std::shared_ptr<void> job(copy, CloseHandle);
+    return [job](DWORD pid) {
+        const HANDLE p = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+        if (!p) return false;
+        BOOL in = FALSE;
+        const bool ok = IsProcessInJob(p, job.get(), &in) != FALSE;
+        CloseHandle(p);
+        return ok && in != FALSE;
+    };
+}
+
 bool JobProcess::Running(DWORD* exitCode) const {
     if (!process_) return false;
     if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) return true;

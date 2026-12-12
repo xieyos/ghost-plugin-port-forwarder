@@ -99,6 +99,9 @@ std::vector<wchar_t> FrpcEnvironment(const std::vector<std::wstring>& base,
     }
     if (block.empty()) block.push_back(L'\0');
     block.push_back(L'\0');
+    for (std::wstring& e : all) {  // `add` is secrets
+        if (!e.empty()) SecureZeroMemory(e.data(), e.size() * sizeof(wchar_t));
+    }
     return block;
 }
 

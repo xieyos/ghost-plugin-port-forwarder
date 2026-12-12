@@ -3,7 +3,6 @@
 #include "dialer.h"
 #include "forward_common.h"
 #include "frpc_config.h"
-#include "frpc_process.h"
 #include "tcp_pump.h"
 #include "unique_socket.h"
 
@@ -43,11 +42,11 @@ struct FrpRelayShared {
     HANDLE stopEvent = nullptr;
     bool wsaOk = false;
     int port = 0;
-    std::atomic<DWORD> allowed{0};
     std::atomic<int> threads{0};
     std::atomic<int> connections{0};  // accepted and not finished, dialing ones included
 
     mutable std::mutex mu;
+    OwnsPid owns;  // null = nobody
     uint64_t nextLink = 1;
     std::vector<std::shared_ptr<Link>> live;  // oldest first
     uint64_t doneUp = 0, doneDown = 0;        // of links that ended
@@ -119,9 +118,13 @@ int PeerPort(SOCKET c) {
 }
 
 bool IsAllowed(const FrpRelayShared& s, SOCKET c) {
-    const DWORD want = s.allowed.load();
+    OwnsPid owns;
+    {
+        std::lock_guard<std::mutex> lock(s.mu);
+        owns = s.owns;
+    }
     const int peer = PeerPort(c);
-    return want != 0 && peer != 0 && LoopbackConnectionPid(peer, s.port) == want;
+    return owns && peer != 0 && owns(LoopbackConnectionPid(peer, s.port));
 }
 
 void AcceptClients(const std::shared_ptr<FrpRelayShared>& sp, SOCKET listener) {
@@ -221,7 +224,10 @@ bool FrpRelay::Start() {
 
 int FrpRelay::port() const { return s_->port; }
 
-void FrpRelay::AllowPid(DWORD pid) { s_->allowed.store(pid); }
+void FrpRelay::Allow(OwnsPid owns) {
+    std::lock_guard<std::mutex> lock(s_->mu);
+    s_->owns = std::move(owns);
+}
 
 FrpRelayState FrpRelay::Get() const {
     FrpRelayState out;

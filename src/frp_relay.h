@@ -5,14 +5,14 @@
 //
 // Only frpc: the port is on loopback, where every process of this machine can connect, and what
 // it reaches is the user's frps through the user's node. Each accepted connection is looked up
-// in the TCP table (LoopbackConnectionPid); one that is not the allowed process's is closed
-// before anything is dialed. AllowPid is called while frpc is still suspended, and its process
-// handle is held, so the id cannot be another process's meanwhile.
+// in the TCP table (LoopbackConnectionPid); one whose process is not frpc's own (Allow) is
+// closed before anything is dialed. Allow is called while frpc is still suspended.
 //
 // Threads: one accepts, one per connection dials and pumps. Both are detached and own what they
 // use (as in forward_tcp.h); a node dial that no flag reaches may outlive the relay.
 #pragma once
 
+#include "frpc_process.h"  // OwnsPid
 #include "rules.h"
 #include "tunnel_source.h"
 
@@ -43,7 +43,7 @@ struct FrpRelayState {
     // connect_failed read frp_unreachable; a node's code is as it is.
     std::string lastDialError;
     uint64_t bytesUp = 0, bytesDown = 0;  // over the relay's life
-    int refused = 0;                      // connections that were not the allowed process's
+    int refused = 0;                      // connections that were not frpc's
 };
 
 struct FrpRelayShared;  // frp_relay.cpp
@@ -57,8 +57,8 @@ public:
 
     bool Start();
     int port() const;  // 0 before Start
-    // Whose connections are accepted from now on. 0, the start value: nobody's.
-    void AllowPid(DWORD pid);
+    // Whose connections are accepted from now on. Before this: nobody's.
+    void Allow(OwnsPid owns);
     FrpRelayState Get() const;
 
     // Ends the listener and every link. Returns at once.

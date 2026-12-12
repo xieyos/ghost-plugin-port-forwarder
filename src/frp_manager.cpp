@@ -19,7 +19,7 @@ namespace pf {
 namespace {
 
 constexpr DWORD kWaitSliceMs = 10;
-constexpr DWORD kReloadWaitMs = 5000;  // for an admin interface that is not up yet
+constexpr DWORD kQuietMs = 60000;  // between two "disconnected" lines of one frpc
 constexpr DWORD kLogTailBytes = 4096;
 const char kWaiting[] = "waiting";
 
@@ -249,6 +249,7 @@ public:
             s_.doneDown += r.bytesDown;
             s_.up = s_.down = 0;
         }
+        SecureWipe(&pass_);
     }
     Run(const Run&) = delete;
     Run& operator=(const Run&) = delete;
@@ -313,7 +314,8 @@ private:
             return code;
         }
         if (s_.stop.load()) return std::string();
-        relay_->AllowPid(process_.pid());
+        owns_ = process_.Membership();
+        relay_->Allow(owns_);
         {
             std::lock_guard<std::mutex> l(s_.mu);
             s_.processUp = true;
@@ -325,7 +327,9 @@ private:
     void Watch(Outcome* o) {
         uint64_t connectedAt = 0;
         uint64_t nextPoll = 0;
-        uint64_t reloadBy = 0;
+        uint64_t adminSeen = GetTickCount64();
+        uint64_t droppedAt = 0;  // the last "disconnected" that was logged
+        bool quiet = false;
         while (!s_.stop.load()) {
             const HANDLE events[3] = {s_.stopEvent, s_.wake, process_.process()};
             WaitForMultipleObjects(3, events, FALSE, kPollSliceMs);
@@ -336,19 +340,18 @@ private:
                 return;
             }
             const uint64_t now = GetTickCount64();
-            if (ReloadAsked()) {
-                if (reloadBy == 0) reloadBy = now + kReloadWaitMs;
-                if (AdminIsFrpc()) {
+            if (AdminIsFrpc()) {
+                adminSeen = now;
+                if (ReloadAsked()) {
                     if (!Reload()) {
                         o->restartNow = true;
                         return;
                     }
-                    reloadBy = 0;
                     nextPoll = 0;
-                } else if (now >= reloadBy) {
-                    o->restartNow = true;
-                    return;
                 }
+            } else if (now - adminSeen >= s_.opts.adminWaitMs) {
+                o->code = frp_run_err::kNoAdmin;
+                return;
             }
             const FrpRelayState r = relay_->Get();
             {
@@ -362,11 +365,16 @@ private:
             if (connected_ && (r.liveLinks == 0 || r.answeredLink != link_)) {
                 connected_ = false;
                 link_ = 0;
+                connectedAt = 0;
                 answeredBefore_ = 0;
                 nextPoll = 0;
                 const std::string why = r.lastDialError.empty() ? frp_run_err::kDisconnected : r.lastDialError;
                 s_.SetStatus(ssh_status::kRetrying, why);
-                s_.Log(LogLevel::Warn, "disconnected (" + why + ")");
+                quiet = droppedAt != 0 && now - droppedAt < kQuietMs;
+                if (!quiet) {
+                    droppedAt = now;
+                    s_.Log(LogLevel::Warn, "disconnected (" + why + ")");
+                }
             }
             if (connectedAt != 0 && now - connectedAt >= s_.opts.stableMs) o->wasStable = true;
             if (now < nextPoll) continue;
@@ -376,10 +384,10 @@ private:
                 connected_ = everConnected_ = true;
                 link_ = relay_->Get().answeredLink;
                 o->wasConnected = true;
-                if (connectedAt == 0) connectedAt = now;
+                connectedAt = now;
                 nextPoll = now + s_.opts.pollMs;
                 s_.SetStatus(ssh_status::kConnected);
-                s_.Log(LogLevel::Info, "connected");
+                if (!quiet) s_.Log(LogLevel::Info, "connected");
             }
         }
     }
@@ -409,7 +417,7 @@ private:
         answeredBefore_ = r.answeredLink;
         const bool up = connected_ || (r.liveLinks > 0 && (stayed || (listed && !everConnected_)));
         for (const FrpVisitor& v : cfg_.visitors) {
-            const bool mine = ListenerPid(v.listenAddr, v.listenPort) == process_.pid();
+            const bool mine = owns_(ListenerPid(v.listenAddr, v.listenPort));
             const char* st = mine ? rule_status::kListening : (connected_ ? rule_status::kBindFailed : kWaiting);
             visitors.push_back({v.name, st, std::string()});
         }
@@ -442,11 +450,11 @@ private:
             s_.reload = false;
         }
         return WriteToml() &&
-               FrpcAdminGet(adminPort_, "/api/reload", user_, pass_, s_.opts.adminTimeoutMs).status == 200;
+               FrpcAdminGet(adminPort_, "/api/reload", user_, pass_, s_.opts.reloadTimeoutMs).status == 200;
     }
 
-    // Asked before every request: the password goes only to the process we started.
-    bool AdminIsFrpc() const { return ListenerPid(kLoopbackAddr, adminPort_) == process_.pid(); }
+    // Asked before every request: the password goes only to the frpc we started.
+    bool AdminIsFrpc() const { return owns_(ListenerPid(kLoopbackAddr, adminPort_)); }
     bool WriteToml() const {
         return WriteWholeFile(dir_ + L"\\frpc.toml", FrpcToml(cfg_, relay_->port(), adminPort_));
     }
@@ -457,6 +465,7 @@ private:
     FrpTunnel cfg_;  // what frpc was last told
     std::unique_ptr<FrpRelay> relay_;
     JobProcess process_;
+    OwnsPid owns_;  // set once process_ is started
     int adminPort_ = 0;
     std::string user_, pass_;
     uint64_t logStart_ = 0;
