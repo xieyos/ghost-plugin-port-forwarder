@@ -2,8 +2,8 @@
 
 #include "app.h"          // app_err::kBadBody
 #include "local_addrs.h"
-#include "paths.h"        // FileNameOf
 
+#include <algorithm>
 #include <set>
 
 namespace pf {
@@ -71,13 +71,11 @@ std::string ReadGiven(const json& body, bool* hasSecret, std::string* secret, bo
 
 SshApi::SshApi(SshApiOptions o)
     : opts_(std::move(o)),
-      store_(opts_.dataDir),
-      secrets_(std::make_shared<SecretStore>(opts_.dataDir)),
       keys_(std::make_shared<HostKeyStore>(opts_.dataDir)) {
     SshManagerOptions m = opts_.manager;
     m.tunnel = opts_.tunnel;
     m.egressPermitted = opts_.egressPermitted;
-    m.secrets = secrets_;
+    m.secrets = opts_.book->secrets();
     m.hostKeys = keys_;
     m.log = opts_.log;
     manager_ = std::make_unique<SshManager>(std::move(m));
@@ -91,47 +89,22 @@ void SshApi::Log(LogLevel level, const std::string& text, const std::string& tun
     }
 }
 
-TunnelLoadResult SshApi::Load() {
-    TunnelLoadResult r = store_.Load();
-    keys_->Load();
-    if ((r.status == LoadStatus::Ok || r.status == LoadStatus::Missing) && !store_.HasCorruptCopy()) {
-        std::set<std::string> keep;
-        for (const SshTunnel& t : r.ssh) {
-            keep.insert(t.secretRef);
-            if (!t.passphraseRef.empty()) keep.insert(t.passphraseRef);
-        }
-        secrets_->Prune(keep);
-    }
-    std::lock_guard<std::mutex> lock(mu_);
-    tunnels_ = r.ssh;
-    load_ = r;
-    load_.ssh.clear();
-    return r;
-}
+void SshApi::Load() { keys_->Load(); }
 
-void SshApi::Start() { manager_->Apply(Tunnels()); }
+void SshApi::Start() { manager_->Apply(opts_.book->Get().ssh); }
 
 void SshApi::SignalStop() { manager_->SignalStop(); }
 void SshApi::Stop() { manager_->Stop(); }
 
-std::vector<SshTunnel> SshApi::Tunnels() const {
-    std::lock_guard<std::mutex> lock(mu_);
-    return tunnels_;
-}
-
 bool SshApi::Find(const std::string& id, SshTunnel* out) const {
-    std::lock_guard<std::mutex> lock(mu_);
-    for (const SshTunnel& t : tunnels_) {
+    TunnelSet set = opts_.book->Get();
+    for (SshTunnel& t : set.ssh) {
         if (t.id == id) {
-            *out = t;
+            *out = std::move(t);
             return true;
         }
     }
     return false;
-}
-
-std::string SshApi::ListenConflictWithRules(const std::vector<Rule>& rules, std::string* tunnelId) const {
-    return ValidateListenAcross(rules, Tunnels(), tunnelId);
 }
 
 UiResponse SshApi::Handle(const UiRequest& req, const std::vector<Rule>& rules) {
@@ -231,33 +204,34 @@ UiResponse SshApi::Commit(const SshTunnel* before, SshTunnel after, const Given&
     const std::vector<std::string> addrs = opts_.localAddrs ? opts_.localAddrs() : EnumerateLocalIPv4();
     std::string code = ValidateSshTunnelChange(before, after, addrs);
     if (!code.empty()) return Err(400, code);
-    std::vector<SshTunnel> next = Tunnels();
+    TunnelSet next = opts_.book->Get();
     bool replaced = false;
-    for (SshTunnel& t : next) {
+    for (SshTunnel& t : next.ssh) {
         if (t.id == after.id) {
             t = after;
             replaced = true;
         }
     }
-    if (!replaced) next.push_back(after);
+    if (!replaced) next.ssh.push_back(after);
     std::string who;
-    code = ValidateSshSet(next, &who);
+    code = ValidateTunnelSet(next, &who);
     if (code.empty()) code = ValidateListenAcross(rules, next, &who);
     if (!code.empty()) return Err(400, code, who);
 
     // 3. The secrets, then the file.
+    SecretStore& secrets = *opts_.book->secrets();
     std::vector<std::string> written;
     auto undo = [&] {
-        for (const auto& ref : written) secrets_->Delete(ref);
+        for (const auto& ref : written) secrets.Delete(ref);
     };
     if (newSecret) {
-        const std::string ref = secrets_->Put(g.secret, &code);
+        const std::string ref = secrets.Put(g.secret, &code);
         if (ref.empty()) return Err(StatusForCode(code), code);
         written.push_back(ref);
         after.secretRef = ref;
     }
     if (newPass) {
-        const std::string ref = secrets_->Put(g.pass, &code);
+        const std::string ref = secrets.Put(g.pass, &code);
         if (ref.empty()) {
             undo();
             return Err(StatusForCode(code), code);
@@ -265,11 +239,11 @@ UiResponse SshApi::Commit(const SshTunnel* before, SshTunnel after, const Given&
         written.push_back(ref);
         after.passphraseRef = ref;
     }
-    for (SshTunnel& t : next) {
+    for (SshTunnel& t : next.ssh) {
         if (t.id == after.id) t = after;
     }
     std::string detail;
-    if (!store_.Save(next, &code, &detail)) {
+    if (!opts_.book->Save(next, &code, &detail)) {
         undo();
         if (StatusForCode(code) != 400) {
             Log(LogLevel::Warn, "saving the SSH tunnels failed: " + code + (detail.empty() ? "" : " (" + detail + ")"), after.id);
@@ -279,14 +253,10 @@ UiResponse SshApi::Commit(const SshTunnel* before, SshTunnel after, const Given&
 
     // 4. What this change replaced is gone now that the file no longer refers to it.
     if (before) {
-        if (after.secretRef != before->secretRef) secrets_->Delete(before->secretRef);
+        if (after.secretRef != before->secretRef) secrets.Delete(before->secretRef);
         if (!before->passphraseRef.empty() && after.passphraseRef != before->passphraseRef) {
-            secrets_->Delete(before->passphraseRef);
+            secrets.Delete(before->passphraseRef);
         }
-    }
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        tunnels_ = next;
     }
     Log(LogLevel::Info, std::string("ssh tunnel ") + what + ": " + after.name, after.id);
     // Saving a tunnel that stopped on a refusal is the user's "try again", changed or not.
@@ -294,27 +264,23 @@ UiResponse SshApi::Commit(const SshTunnel* before, SshTunnel after, const Given&
     for (const auto& s : manager_->Snapshot()) {
         if (s.id == after.id && IsTerminalSshCode(s.status)) restart.insert(s.id);
     }
-    manager_->Apply(next, restart);
+    manager_->Apply(next.ssh, restart);
     return Ok(after.id);
 }
 
 UiResponse SshApi::Delete(const std::string& id) {
     SshTunnel gone;
     if (!Find(id, &gone)) return Err(404, ssh_api_err::kTunnelNotFound);
-    std::vector<SshTunnel> next;
-    for (const SshTunnel& t : Tunnels()) {
-        if (t.id != id) next.push_back(t);
-    }
+    TunnelSet next = opts_.book->Get();
+    next.ssh.erase(std::remove_if(next.ssh.begin(), next.ssh.end(), [&](const SshTunnel& t) { return t.id == id; }),
+                   next.ssh.end());
     std::string code, detail;
-    if (!store_.Save(next, &code, &detail)) return Err(StatusForCode(code), code);
-    secrets_->Delete(gone.secretRef);
-    if (!gone.passphraseRef.empty()) secrets_->Delete(gone.passphraseRef);
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        tunnels_ = next;
-    }
+    if (!opts_.book->Save(next, &code, &detail)) return Err(StatusForCode(code), code);
+    SecretStore& secrets = *opts_.book->secrets();
+    secrets.Delete(gone.secretRef);
+    if (!gone.passphraseRef.empty()) secrets.Delete(gone.passphraseRef);
     Log(LogLevel::Info, "ssh tunnel removed: " + gone.name, id);
-    manager_->Apply(next);
+    manager_->Apply(next.ssh);
     return Ok(id);
 }
 
@@ -335,7 +301,7 @@ UiResponse SshApi::Confirm(const std::string& id, const std::string& body) {
     Log(LogLevel::Info, "ssh tunnel " + t.name + ": host key confirmed", id);
     // Every tunnel to that server that has no session: each was waiting for this answer, or is
     // connecting with the one from before it.
-    const std::vector<SshTunnel> all = Tunnels();
+    const std::vector<SshTunnel> all = opts_.book->Get().ssh;
     std::set<std::string> restart;
     for (const SshTunnel& x : all) {
         if (HostKeyName(x.serverHost, x.serverPort) == HostKeyName(t.serverHost, t.serverPort)) restart.insert(x.id);
@@ -355,7 +321,7 @@ UiResponse SshApi::Forget(const std::string& id) {
     Log(LogLevel::Info, "ssh tunnel " + t.name + ": host key forgotten", id);
     // Every tunnel to that server, not only this one: their sessions rest on the same
     // confirmation, and an unchanged tunnel that is connected would otherwise be kept.
-    const std::vector<SshTunnel> all = Tunnels();
+    const std::vector<SshTunnel> all = opts_.book->Get().ssh;
     std::set<std::string> restart;
     for (const SshTunnel& x : all) {
         if (HostKeyName(x.serverHost, x.serverPort) == HostKeyName(t.serverHost, t.serverPort)) restart.insert(x.id);
@@ -365,7 +331,7 @@ UiResponse SshApi::Forget(const std::string& id) {
 }
 
 json SshApi::StateJson() const {
-    const std::vector<SshTunnel> tunnels = Tunnels();
+    const std::vector<SshTunnel> tunnels = opts_.book->Get().ssh;
     const std::vector<SshTunnelStatus> statuses = manager_->Snapshot();
     json list = json::array();
     for (const SshTunnel& t : tunnels) {
@@ -406,16 +372,7 @@ json SshApi::StateJson() const {
         }
         list.push_back(std::move(j));
     }
-    json store = json::object();
-    {
-        std::lock_guard<std::mutex> lock(mu_);
-        store["status"] = LoadStatusName(load_.status);
-        store["code"] = load_.code;
-        store["corrupt"] = load_.corrupt;
-        store["corruptFile"] = FileNameOf(load_.corruptPath);
-        store["locked"] = !store_.MayOverwrite();
-    }
-    return json{{"tunnels", list}, {"store", store}};
+    return json{{"tunnels", list}, {"store", opts_.book->StoreJson()}};
 }
 
 }  // namespace pf

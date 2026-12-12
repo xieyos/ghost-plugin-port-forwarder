@@ -46,6 +46,7 @@
 #include "rule_store.h"
 #include "rules.h"
 #include "ssh_api.h"
+#include "tunnel_book.h"
 #include "tunnel_client.h"
 #include "tunnel_source.h"
 #include "ui_assets.h"
@@ -150,8 +151,9 @@ private:
     AppOptions opts_;
     RuleStore store_;
     std::unique_ptr<Engine> engine_;
+    std::shared_ptr<TunnelBook> book_;  // tunnels.json and its secrets
     std::unique_ptr<SshApi> ssh_;
-    TunnelLoadResult sshLoad_;  // LoadRules -> StartEngine, which logs it
+    TunnelLoadResult tunnelLoad_;  // LoadRules -> StartEngine, which logs it
 
     std::mutex writeMu_;
     mutable std::mutex stateMu_;

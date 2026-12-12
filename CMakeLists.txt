@@ -186,7 +186,9 @@ add_library(pf_core STATIC
   src/ssh_tunnels.cpp
   src/tcp_listener.cpp
   src/tcp_pump.cpp
+  src/tunnel_book.cpp
   src/tunnel_client.cpp
+  src/tunnel_doc.cpp
   src/tunnel_store.cpp
   src/ui_assets.cpp
   src/ui_server.cpp

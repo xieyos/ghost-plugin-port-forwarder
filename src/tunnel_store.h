@@ -4,16 +4,15 @@
 #pragma once
 
 #include "json_file_store.h"
-#include "ssh_tunnels.h"
+#include "tunnel_doc.h"
 
 #include <string>
-#include <vector>
 
 namespace pf {
 
 struct TunnelLoadResult {
     LoadStatus status = LoadStatus::Missing;
-    std::vector<SshTunnel> ssh;  // empty unless Ok
+    TunnelSet set;  // empty unless Ok
     bool corrupt = false;
     std::wstring corruptPath;
     bool mayOverwrite = false;
@@ -29,7 +28,7 @@ public:
 
     TunnelLoadResult Load(long long nowUnixSec);
     TunnelLoadResult Load();
-    bool Save(const std::vector<SshTunnel>& ssh, std::string* code, std::string* detail = nullptr);
+    bool Save(const TunnelSet& set, std::string* code, std::string* detail = nullptr);
     bool MayOverwrite() const;
     // A tunnels.json.corrupt-* exists: a file renamed aside, now or at an earlier start.
     bool HasCorruptCopy() const;

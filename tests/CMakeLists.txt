@@ -49,6 +49,9 @@ pf_add_test(test_ssh_tunnels unit
 pf_add_test(test_frp_tunnels unit
   SOURCES test_frp_tunnels.cpp)
 
+pf_add_test(test_tunnel_doc unit
+  SOURCES test_tunnel_doc.cpp)
+
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
 

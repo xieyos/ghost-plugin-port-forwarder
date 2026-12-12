@@ -266,53 +266,6 @@ std::string ValidateSshSet(const std::vector<SshTunnel>& tunnels, std::string* o
     return std::string();
 }
 
-std::string ValidateListenAcross(const std::vector<Rule>& rules, const std::vector<SshTunnel>& tunnels,
-                                 std::string* offendingId) {
-    for (const SshTunnel& t : tunnels) {
-        if (!t.enabled) continue;
-        for (const SshForward& f : t.forwards) {
-            if (f.dir != SshForwardDir::Local) continue;
-            for (const Rule& r : rules) {
-                if (!r.enabled || r.proto != Proto::Tcp) continue;
-                if (ListenEndpointsOverlap(r.listenAddr, r.listenPort, f.addr, f.port)) {
-                    if (offendingId) *offendingId = t.id;
-                    return rule_err::kListenConflict;
-                }
-            }
-        }
-    }
-    return std::string();
-}
-
-std::string ParseTunnelDocument(const json& doc, std::vector<SshTunnel>* out) {
-    if (!doc.is_object()) return rule_err::kBadDocument;
-    long long v = 0;
-    if (!JsonGetInt64(doc, "v", &v) || v != 1) return rule_err::kBadVersion;
-    std::vector<SshTunnel> parsed;
-    const auto ssh = doc.find("ssh");
-    if (ssh != doc.end()) {
-        if (!ssh->is_array()) return rule_err::kBadDocument;
-        if (ssh->size() > kMaxSshTunnels) return ssh_cfg_err::kTooManyTunnels;
-        for (const json& j : *ssh) {
-            SshTunnel t;
-            std::string code = ParseSshTunnel(j, &t);
-            if (code.empty()) code = ValidateStoredSshTunnel(t);
-            if (!code.empty()) return code;
-            parsed.push_back(std::move(t));
-        }
-    }
-    const std::string code = ValidateSshSet(parsed);
-    if (!code.empty()) return code;
-    *out = std::move(parsed);
-    return std::string();
-}
-
-json TunnelDocumentToJson(const std::vector<SshTunnel>& tunnels) {
-    json list = json::array();
-    for (const SshTunnel& t : tunnels) list.push_back(SshTunnelToJson(t));
-    return json{{"v", 1}, {"ssh", list}};
-}
-
 std::string NewTunnelId() {
     const std::string h = RandomHex(8);
     return h.empty() ? std::string() : "s_" + h;

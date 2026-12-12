@@ -62,8 +62,10 @@ App::App(AppOptions opts) : opts_(std::move(opts)), store_(opts_.dataDir) {
     eo.clock = opts_.clock;
     eo.stopBudgetMs = opts_.engineStopBudgetMs;
     engine_ = std::make_unique<Engine>(std::move(eo));
+    book_ = std::make_shared<TunnelBook>(opts_.dataDir);
     SshApiOptions so;
     so.dataDir = opts_.dataDir;
+    so.book = book_;
     so.tunnel = opts_.tunnel;
     so.egressPermitted = opts_.egressPermitted;
     so.log = opts_.log;
@@ -85,7 +87,8 @@ void App::Log(LogLevel level, const std::string& text, const LogFields& fields) 
 
 LoadResult App::LoadRules() {
     LoadResult r = store_.Load();
-    sshLoad_ = ssh_->Load();
+    tunnelLoad_ = book_->Load();
+    ssh_->Load();
     std::lock_guard<std::mutex> lock(stateMu_);
     rules_ = r.rules;
     load_ = r;
@@ -97,13 +100,13 @@ LoadResult App::LoadRules() {
 void App::StartEngine() {
     std::lock_guard<std::mutex> w(writeMu_);
     if (stopping_.load()) return;
-    if (sshLoad_.status == LoadStatus::Corrupt) {
-        const std::string aside = FileNameOf(sshLoad_.corruptPath);
-        Log(LogLevel::Warn, "tunnels.json could not be used (" + sshLoad_.code + ")" +
+    if (tunnelLoad_.status == LoadStatus::Corrupt) {
+        const std::string aside = FileNameOf(tunnelLoad_.corruptPath);
+        Log(LogLevel::Warn, "tunnels.json could not be used (" + tunnelLoad_.code + ")" +
                                 (aside.empty() ? std::string() : ", renamed aside to " + aside));
-    } else if (sshLoad_.status == LoadStatus::Unreadable) {
+    } else if (tunnelLoad_.status == LoadStatus::Unreadable) {
         Log(LogLevel::Warn,
-            "tunnels.json could not be read (" + sshLoad_.code + "); SSH tunnel changes are refused until it can");
+            "tunnels.json could not be read (" + tunnelLoad_.code + "); tunnel changes are refused until it can");
     }
     ApplyRules(Rules());
     ssh_->Start();
@@ -338,7 +341,7 @@ UiResponse App::Commit(std::vector<Rule> next, const char* what, const Rule& rul
     std::string code = ValidateSet(next, &offending);
     if (!code.empty()) return Err(400, code, offending);
     std::string tunnelId;
-    code = ssh_->ListenConflictWithRules(next, &tunnelId);
+    code = ValidateListenAcross(next, book_->Get(), &tunnelId);
     if (!code.empty()) {
         json j = json::object();
         j["error"] = code;

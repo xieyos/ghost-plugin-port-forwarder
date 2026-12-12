@@ -8,7 +8,7 @@ namespace pf {
 
 namespace {
 std::string ValidateTunnelDoc(const json& doc) {
-    std::vector<SshTunnel> t;
+    TunnelSet t;
     return ParseTunnelDocument(doc, &t);
 }
 }  // namespace
@@ -37,12 +37,12 @@ TunnelLoadResult TunnelStore::Load(long long nowUnixSec) {
     r.mayOverwrite = d.mayOverwrite;
     r.code = d.code;
     r.detail = d.detail;
-    if (d.status == LoadStatus::Ok) ParseTunnelDocument(d.doc, &r.ssh);  // accepted by the validator
+    if (d.status == LoadStatus::Ok) ParseTunnelDocument(d.doc, &r.set);  // accepted by the validator
     return r;
 }
 
-bool TunnelStore::Save(const std::vector<SshTunnel>& ssh, std::string* code, std::string* detail) {
-    return file_.Save(TunnelDocumentToJson(ssh), code, detail);
+bool TunnelStore::Save(const TunnelSet& set, std::string* code, std::string* detail) {
+    return file_.Save(TunnelDocumentToJson(set), code, detail);
 }
 
 }  // namespace pf
