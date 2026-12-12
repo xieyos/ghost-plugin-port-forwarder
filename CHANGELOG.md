@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- Groundwork for SSH tunnels: an SSH client (russh) inside the plugin; no visible change yet.
+- SSH tunnels: local (`-L`) and remote (`-R`) forwards over an SSH server, reached directly or
+  through a Ghost node. Configured through the page's API (`api/ssh`) and kept in
+  `tunnels.json`; the page itself comes in a later release. Credentials are stored with DPAPI;
+  a server's host key must be confirmed once before any credential is sent.
 
 ## 1.0.1
 

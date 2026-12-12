@@ -46,6 +46,30 @@ Listening on `0.0.0.0` or a LAN address lets **anyone on the network** reach the
 
 Windows Firewall asks the first time the plugin listens: **allow private networks only**. Every upgrade changes the install path (`plugins\<id>\<version>\`), so the firewall asks again.
 
+### SSH tunnels (configuration only; the page comes later)
+
+Besides the rules, the plugin can keep SSH connections open and forward ports over them, like `ssh -L` and `ssh -R`:
+
+- **Local (`-L`)**: this machine listens; each connection is opened by the SSH server to the target, whose name the server resolves. The listener stays bound while the tunnel reconnects; a client that connects meanwhile is closed at once. A local forward and a TCP rule cannot share a listen port.
+- **Remote (`-R`)**: the SSH server listens; each connection is opened by the plugin to a target on this machine or its network. The target must be a **loopback or private IP address**, not a name: anything else would turn the plugin into a proxy from the server's side.
+- The connection to the SSH server takes the same egress as a rule: direct, the active node, or a chosen node -- and through a node it is never retried directly. Hosted, a **direct** tunnel needs Ghost's `ghost.egress` permission; without it the tunnel shows `permission_missing`.
+- A dropped connection is retried after 1, 2, 4 ... up to 60 seconds. A refused login, a missing secret or an unconfirmed host key is not retried until something changes.
+- **Host keys**: the first connection stops at `hostkey_unconfirmed` and shows the server's SHA-256 fingerprint; no credential is sent before you confirm it. If the key later changes, the tunnel stops at `hostkey_mismatch`. A changed key can only be forgotten (and then confirmed again), never ignored.
+- **Credentials** (a password, or a private key with an optional passphrase) are encrypted with Windows DPAPI for the current user, one file each under `secrets\`, and never shown again. `~/.ssh` and ssh-agent are not read.
+
+Tunnels live in `tunnels.json` in the data directory, next to `rules.json` and under the same rules: a damaged file is renamed aside, never repaired. Confirmed host keys are in `known_hosts.json`. There is no page for them yet; the page's API takes them (JSON, under the management page's own address, with its checks):
+
+| Request | Effect |
+|---|---|
+| `GET api/state` | `ssh`: the tunnels with their status, forwards and counters; secrets only as "set" |
+| `POST api/ssh` | a new tunnel: `name`, `server {host, port}`, `user`, `auth {kind: "password"\|"key", secret, passphrase}`, `egress`, `forwards` |
+| `POST api/ssh/<id>` | the whole tunnel, replaced; without `auth.secret` the stored one is kept |
+| `POST api/ssh/<id>/enable`, `/disable`, `/delete` | |
+| `POST api/ssh/<id>/hostkey/confirm` | `{"fingerprint": "SHA256:..."}`, exactly the one the server is showing |
+| `POST api/ssh/<id>/hostkey/forget` | forgets the server's key; its tunnels ask again |
+
+A forward is `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` or `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`.
+
 ### Standalone
 
 Run `port-forwarder.exe` without Ghost (every [Release](https://github.com/xieyos/ghost-plugin-port-forwarder/releases/latest) carries it: one file, no installer, byte for byte the one inside the plugin package):
@@ -134,6 +158,30 @@ MIT, see [LICENSE](LICENSE). Third party, see [THIRD_PARTY_NOTICES.txt](THIRD_PA
 监听 `0.0.0.0` 或局域网地址时，**局域网里任何人**都能经这个端口访问远端——经节点的规则等于把你的上游节点借给了他们。所以非回环地址必须在表单里勾选确认才能保存。
 
 Windows 防火墙会在第一次监听时弹框：**只允许「专用网络」**。插件每次升级，安装路径（`plugins\<id>\<版本>\`）都会变，防火墙会再问一次。
+
+### SSH 隧道（目前只有配置，界面随后提供）
+
+除了规则，插件还能保持 SSH 连接并在其上转发端口，相当于 `ssh -L` 与 `ssh -R`：
+
+- **本地转发（`-L`）**：本机监听，每条连接由 SSH 服务器去连目标，目标主机名也由服务器解析。隧道重连期间监听不释放，这时连进来的客户端会被立即关掉。本地转发与 TCP 规则不能占同一个监听端口。
+- **远程转发（`-R`）**：SSH 服务器监听，每条连接由插件去连本机或局域网里的目标。目标必须是**回环或私网 IP 地址**，不能是主机名：否则插件就成了服务器那一侧的代理。
+- 连 SSH 服务器的出口与规则相同：直连、激活节点或指定节点；经节点失败时绝不回落直连。托管运行时，**直连**的隧道需要 Ghost 的 `ghost.egress` 权限，没有则显示 `permission_missing`。
+- 断线后按 1、2、4……最多 60 秒的间隔重试。登录被拒、机密缺失或主机指纹未确认时不重试，等配置改变。
+- **主机指纹**：第一次连接停在 `hostkey_unconfirmed`，给出服务器的 SHA-256 指纹；你确认之前不发送任何凭据。之后指纹变了，隧道停在 `hostkey_mismatch`——只能删除已保存的指纹再重新确认，不能忽略。
+- **凭据**（密码，或私钥加可选口令）用 Windows DPAPI 按当前用户加密，每项一个文件，存在 `secrets\` 下，之后不再显示。插件不读 `~/.ssh`，也不连 ssh-agent。
+
+隧道存在数据目录的 `tunnels.json`，与 `rules.json` 并列、规矩相同：文件损坏时改名保留，从不修补。已确认的指纹在 `known_hosts.json`。界面还没有，但管理页的 API 已经可用（JSON，走管理页自己的地址与校验）：
+
+| 请求 | 作用 |
+|---|---|
+| `GET api/state` | `ssh`：隧道及其状态、转发与计数；机密只显示「已设置」 |
+| `POST api/ssh` | 新建隧道：`name`、`server {host, port}`、`user`、`auth {kind: "password"\|"key", secret, passphrase}`、`egress`、`forwards` |
+| `POST api/ssh/<id>` | 整条替换；不带 `auth.secret` 时沿用已存的 |
+| `POST api/ssh/<id>/enable`、`/disable`、`/delete` | |
+| `POST api/ssh/<id>/hostkey/confirm` | `{"fingerprint": "SHA256:..."}`，必须正是服务器此刻给出的那个 |
+| `POST api/ssh/<id>/hostkey/forget` | 删除该服务器的指纹，连它的隧道会重新询问 |
+
+一条转发写作 `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` 或 `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`。
 
 ### 独立运行
 

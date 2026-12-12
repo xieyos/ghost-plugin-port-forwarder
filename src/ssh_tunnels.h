@@ -109,7 +109,7 @@ std::string ValidateSshTunnelChange(const SshTunnel* before, const SshTunnel& af
                                     const std::vector<std::string>& localAddrs);
 
 // too_many_tunnels, duplicate_id (tunnel ids; forward ids across every tunnel), listen_conflict
-// (local forwards of two ENABLED tunnels). `offendingId` receives the tunnel id involved.
+// (two local forwards of one tunnel, or of two ENABLED tunnels). `offendingId` receives the tunnel id involved.
 std::string ValidateSshSet(const std::vector<SshTunnel>& tunnels, std::string* offendingId = nullptr);
 // listen_conflict between an enabled TCP rule and a local forward of an enabled tunnel.
 // `offendingId` receives the tunnel id.
