@@ -1,6 +1,7 @@
 #include "ssh_manager.h"
 
 #include "dialer.h"
+#include "tcp_listener.h"
 
 #include <thread>
 #include <utility>
@@ -20,6 +21,16 @@ struct RemoteState {
     uint64_t nextTryTick = 0;
 };
 
+struct LocalState {
+    SshForward cfg;
+    SOCKET listener = INVALID_SOCKET;  // owned by its accept thread once started
+    std::string status = rule_status::kStopped;
+    std::string detail;
+    RuleStats stats;
+    std::atomic<int> inflight{0};
+    std::atomic<bool> closed{true};  // the listener is not open (never was, or closed)
+};
+
 }  // namespace
 
 struct SshConnShared {
@@ -29,7 +40,12 @@ struct SshConnShared {
         WSADATA d;
         wsaOk = WSAStartup(MAKEWORD(2, 2), &d) == 0;
         for (const SshForward& f : t.forwards) {
-            if (f.dir != SshForwardDir::Remote) continue;
+            if (f.dir == SshForwardDir::Local) {
+                auto l = std::make_shared<LocalState>();
+                l->cfg = f;
+                locals.push_back(std::move(l));
+                continue;
+            }
             RemoteState r;
             r.cfg = f;
             remotes.push_back(std::move(r));
@@ -58,6 +74,9 @@ struct SshConnShared {
     pf_ssh_stats sessionStats = {};
     std::shared_ptr<SshSession> session;  // set while connected
     std::vector<RemoteState> remotes;
+    // The vector never changes after construction; each element's status and detail are under mu.
+    std::vector<std::shared_ptr<LocalState>> locals;
+    std::string downReason;  // why there is no session; "" while connected or before any failure
 
     void Log(LogLevel level, const std::string& text) const {
         if (!opts.log) return;
@@ -212,6 +231,7 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
                     s.session = session;
                     s.status = ssh_status::kConnected;
                     s.offeredFp.clear();
+                    s.downReason.clear();
                     s.sessionStats = session->Stats();
                 }
                 s.Log(LogLevel::Info, "ssh tunnel " + s.cfg.name + " connected");
@@ -226,6 +246,7 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
                 {
                     std::lock_guard<std::mutex> l(s.mu);
                     s.session.reset();
+                    s.downReason = ssh_err::kClosed;
                     for (RemoteState& r : s.remotes) {
                         r.status = ssh_fwd_status::kWaiting;
                         r.detail.clear();
@@ -247,6 +268,7 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
                     s.status = code;
                     s.detail.clear();
                     s.offeredFp = offered;
+                    s.downReason = code;
                 }
                 s.Log(LogLevel::Warn, "ssh tunnel " + s.cfg.name + " stopped (" + code + ")");
                 s.Sleep(INFINITE);
@@ -257,6 +279,7 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
                 std::lock_guard<std::mutex> l(s.mu);
                 s.status = ssh_status::kRetrying;
                 s.detail = code;
+                s.downReason = code;
                 s.retryAtUnixMs = UnixMsNow() + wait;
             }
             if (code != lastFailure) {
@@ -273,6 +296,7 @@ void Supervise(std::shared_ptr<SshConnShared> sp) {
             std::lock_guard<std::mutex> l(s.mu);
             session.swap(s.session);
             s.status = fwd_err::kInternal;
+            s.downReason = fwd_err::kInternal;
             s.detail.clear();
             for (RemoteState& r : s.remotes) {
                 r.status = ssh_fwd_status::kWaiting;
@@ -293,6 +317,155 @@ bool StartThread(const std::shared_ptr<SshConnShared>& sp, void (*fn)(std::share
     }
 }
 
+// Why a client finds no session: the last failure (it stays while the next attempt is
+// "connecting" -- a direct dial to a dead server spends ~2 s there), or ssh_closed.
+std::string DownReason(const SshConnShared& s) {
+    std::lock_guard<std::mutex> l(s.mu);
+    return s.downReason.empty() ? std::string(ssh_err::kClosed) : s.downReason;
+}
+
+// Hands one client to the session, on its own thread: pf_ssh answers once the server opened the
+// channel (or refused it), up to forwardTimeoutMs later. False when no thread could be started.
+bool StartOpener(const std::shared_ptr<SshConnShared>& sp, const std::shared_ptr<LocalState>& lp,
+                 std::shared_ptr<SshSession> session, UniqueSocket client) {
+    ++lp->inflight;
+    ++sp->threads;
+    const SOCKET raw = client.Release();
+    try {
+        std::thread([sp, lp, session = std::move(session), raw]() mutable {
+            ThreadCount counted(sp->threads);           // last to go: after the session
+            std::shared_ptr<SshSession> own = std::move(session);  // perhaps the last owner: closes it
+            ThreadCount inflight(lp->inflight);
+            UniqueSocket c(raw);
+            try {
+                const std::string code =
+                    own->ForwardLocal(std::move(c), lp->cfg.targetHost, lp->cfg.targetPort, sp->opts.forwardTimeoutMs);
+                if (code.empty()) {
+                    lp->stats.NoteSuccess();
+                } else if (!sp->stop.load() && lp->stats.RecordError(code)) {
+                    sp->Log(LogLevel::Warn, "ssh tunnel " + sp->cfg.name + ": a local forward failed (" + code + ")");
+                }
+            } catch (...) {
+            }
+        }).detach();
+        return true;
+    } catch (...) {
+        closesocket(raw);
+        --sp->threads;
+        --lp->inflight;
+        return false;
+    }
+}
+
+void AcceptClients(const std::shared_ptr<SshConnShared>& sp, const std::shared_ptr<LocalState>& lp, SOCKET listener) {
+    SshConnShared& s = *sp;
+    LocalState& l = *lp;
+    while (!s.stop.load()) {
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(listener, &rd);
+        timeval tv = {0, static_cast<long>(kPollSliceMs) * 1000};
+        const int n = select(0, &rd, nullptr, nullptr, &tv);
+        if (s.stop.load()) return;
+        if (n == SOCKET_ERROR) {
+            l.stats.RecordError(fwd_err::kInternal);
+            std::lock_guard<std::mutex> g(s.mu);
+            l.status = rule_status::kStopped;
+            l.detail = fwd_err::kInternal;
+            return;
+        }
+        if (n == 0) continue;
+        UniqueSocket client(accept(listener, nullptr, nullptr));
+        if (!client) {
+            const int e = WSAGetLastError();
+            if (e != WSAEWOULDBLOCK && e != WSAECONNRESET) {
+                // Out of buffers or handles comes straight back: record it and wait a slice.
+                l.stats.RecordError(fwd_err::kInternal);
+                s.Sleep(kPollSliceMs);
+            }
+            continue;
+        }
+        SetHandleInformation(reinterpret_cast<HANDLE>(client.get()), HANDLE_FLAG_INHERIT, 0);
+        std::shared_ptr<SshSession> session;
+        {
+            std::lock_guard<std::mutex> g(s.mu);
+            session = s.session;
+        }
+        if (!session) {
+            ++l.stats.rejectedConnections;
+            l.stats.RecordError(DownReason(s));
+            continue;  // `client` closes here
+        }
+        if (l.inflight.load() >= kMaxSshOpensInFlight) {
+            ++l.stats.rejectedConnections;
+            l.stats.RecordError(fwd_err::kConnectionLimit);
+            continue;
+        }
+        ++l.stats.totalConnections;
+        if (!StartOpener(sp, lp, std::move(session), std::move(client))) l.stats.RecordError(fwd_err::kInternal);
+    }
+}
+
+void AcceptLoop(std::shared_ptr<SshConnShared> sp, std::shared_ptr<LocalState> lp) {
+    ThreadCount counted(sp->threads);
+    UniqueSocket listener(lp->listener);
+    try {
+        AcceptClients(sp, lp, listener.get());
+    } catch (...) {
+        std::lock_guard<std::mutex> g(sp->mu);
+        lp->status = rule_status::kStopped;
+        lp->detail = fwd_err::kInternal;
+    }
+    listener.Reset();
+    lp->closed.store(true);
+}
+
+// Opens every -L listener and starts its accept thread. A failed bind is that forward's status;
+// the tunnel itself still connects (its -R forwards may be fine).
+void StartLocals(const std::shared_ptr<SshConnShared>& sp) {
+    for (const auto& lp : sp->locals) {
+        UniqueSocket l;
+        const int err = OpenTcpListener(lp->cfg.addr, lp->cfg.port, &l);
+        if (err != 0) {
+            std::lock_guard<std::mutex> g(sp->mu);
+            lp->status = rule_status::kBindFailed;
+            lp->detail = BindFailureDetail(err);
+            lp->stats.RecordError(fwd_err::kBindFailed);
+            sp->Log(LogLevel::Warn, "ssh tunnel " + sp->cfg.name + ": a local forward cannot listen (" + lp->detail + ")");
+            continue;
+        }
+        lp->listener = l.Release();
+        lp->closed.store(false);
+        {
+            std::lock_guard<std::mutex> g(sp->mu);
+            lp->status = rule_status::kListening;
+        }
+        ++sp->threads;
+        try {
+            std::thread(AcceptLoop, sp, lp).detach();
+        } catch (...) {
+            --sp->threads;
+            closesocket(lp->listener);
+            lp->listener = INVALID_SOCKET;
+            lp->closed.store(true);
+            std::lock_guard<std::mutex> g(sp->mu);
+            lp->status = rule_status::kBindFailed;
+            lp->detail = fwd_err::kInternal;
+        }
+    }
+}
+
+// True once every listener of `s` is closed, or false at the deadline.
+bool WaitListenersClosed(const SshConnShared& s, uint64_t deadlineTick, const std::atomic<bool>& interrupt) {
+    for (;;) {
+        bool all = true;
+        for (const auto& lp : s.locals) all = all && lp->closed.load();
+        if (all) return true;
+        if (GetTickCount64() >= deadlineTick || interrupt.load()) return false;
+        Sleep(kWaitSliceMs);
+    }
+}
+
 SshTunnelStatus SnapshotOf(const SshConnShared& s) {
     SshTunnelStatus out;
     out.id = s.cfg.id;
@@ -310,6 +483,12 @@ SshTunnelStatus SnapshotOf(const SshConnShared& s) {
             fs.status = r.status;
             fs.detail = r.detail;
             fs.boundPort = r.bound;
+        }
+        for (const auto& lp : s.locals) {
+            if (lp->cfg.id != f.id) continue;
+            fs.status = lp->status;
+            fs.detail = lp->detail;
+            fs.stats = lp->stats.Snapshot();  // its own lock; nothing takes s.mu while holding it
         }
         out.forwards.push_back(std::move(fs));
     }
@@ -386,11 +565,17 @@ void SshManager::Apply(const std::vector<SshTunnel>& tunnels) {
         }
         next.push_back(std::move(e));
     }
+    std::vector<std::shared_ptr<SshConnShared>> stoppingNow;
     for (Entry& o : old) {
         if (!o.conn) continue;
         o.conn->SignalStop();
+        stoppingNow.push_back(o.conn);
         retired_.push_back(std::move(o.conn));
     }
+    // A -L listener that moves between tunnels, or back to a port it had, must find the port
+    // free: the accept loops see the stop within one kPollSliceMs.
+    const uint64_t deadline = GetTickCount64() + opts_.stopBudgetMs;
+    for (const auto& c : stoppingNow) WaitListenersClosed(*c, deadline, stopRequested_);
     for (Entry& e : next) {
         if (e.conn || !e.status.empty()) continue;
         if (!e.cfg.enabled) {
@@ -409,6 +594,7 @@ void SshManager::Apply(const std::vector<SshTunnel>& tunnels) {
             e.detail = fwd_err::kInternal;
             continue;
         }
+        StartLocals(conn);
         e.conn = std::move(conn);
     }
     entries_.swap(next);

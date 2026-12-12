@@ -375,6 +375,153 @@ void TestStopIsBounded() {
     CHECK_EQ(m.StragglerThreads(), 0);
 }
 
+SshForward LocalForward(int listenPort, const std::string& targetHost, int targetPort) {
+    SshForward f;
+    f.id = "f_00000000000000a1";
+    f.dir = SshForwardDir::Local;
+    f.addr = "127.0.0.1";
+    f.port = listenPort;
+    f.targetHost = targetHost;
+    f.targetPort = targetPort;
+    return f;
+}
+
+// -L: a local connection becomes a direct-tcpip channel to the target, resolved by the server;
+// the server sees the originator 127.0.0.1:0, never the client's address.
+void TestLocalForward() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    Rig rig;
+    CHECK_EQ(rig.keys->Put("127.0.0.1", srv.port, srv.fingerprint), std::string());
+    const int listenPort = pf_test::ReservePort();
+    SshTunnel t = rig.Tunnel("127.0.0.1", srv.port, "pw");
+    t.forwards = {LocalForward(listenPort, "localhost", echo.port())};
+    pf_test::ReleasePort(listenPort);
+    SshManager m(rig.Opts());
+    m.Apply({t});
+    CHECK_UNTIL(StatusText(m, t.id) == ssh_status::kConnected, 5000, "connected");
+    CHECK_EQ(StatusOf(m, t.id).forwards[0].status, std::string(rule_status::kListening));
+    UniqueSocket c = pf_test::Connect(listenPort);
+    CHECK(pf_test::RoundTrip(c.get(), "through -L"));
+    const auto d = srv.Events("direct");
+    CHECK(d.size() == 1 && d[0]["host"] == "localhost" && d[0]["port"] == echo.port());
+    if (d.size() == 1) CHECK(d[0]["originHost"] == "127.0.0.1" && d[0]["originPort"] == 0);
+    CHECK_UNTIL(StatusOf(m, t.id).forwards[0].stats.totalConnections == 1, 2000, "counted");
+}
+
+// While the session is down, the listener stays bound and a client is closed at once, the reason
+// recorded; a client after the reconnect goes through.
+void TestLocalForwardWhileDown() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    Rig rig;
+    const int sshPort = pf_test::ReservePort();
+    pf_test::ReleasePort(sshPort);  // no server yet: retrying, ssh_unreachable
+    const int listenPort = pf_test::ReservePort();
+    SshTunnel t = rig.Tunnel("127.0.0.1", sshPort, "pw");
+    t.forwards = {LocalForward(listenPort, "127.0.0.1", echo.port())};
+    pf_test::ReleasePort(listenPort);
+    SshManager m(rig.Opts());
+    m.Apply({t});
+    CHECK_UNTIL(StatusOf(m, t.id).forwards.size() == 1 &&
+                    StatusOf(m, t.id).forwards[0].status == rule_status::kListening,
+                3000, "the -L listener is bound before any session");
+    CHECK_UNTIL(StatusText(m, t.id) == ssh_status::kRetrying, 6000, "retrying");
+    UniqueSocket c = pf_test::Connect(listenPort);
+    CHECK(c.valid());
+    CHECK_MSG(pf_test::ClosedByPeer(c.get()), "closed at once while the session is down");
+    const SshForwardStatus f = StatusOf(m, t.id).forwards[0];
+    CHECK(f.stats.rejectedConnections == 1);
+    CHECK_EQ(f.stats.lastError.code, std::string(ssh_run_err::kUnreachable));
+    CHECK_EQ(echo.Connections(), 0);
+}
+
+// A moved -L listen port: the old listener is closed before the new one binds, so applying a
+// tunnel whose forward moved to another port and back does not fail with bind_failed. Each
+// step first has the accept thread take (and refuse) a client, so that it is back in its wait when
+// the stop comes: a thread that had not started yet would close at once and hide a missing wait in
+// Apply.
+void TestLocalListenerMovesCleanly() {
+    Rig rig;
+    const int a = pf_test::ReservePort();
+    const int b = pf_test::ReservePort();
+    SshTunnel t = rig.Tunnel("127.0.0.1", 1, "pw");
+    t.forwards = {LocalForward(a, "127.0.0.1", 9)};
+    pf_test::ReleasePort(a);
+    pf_test::ReleasePort(b);
+    SshManager m(rig.Opts());
+    m.Apply({t});
+    auto refuseOne = [&](int port) {
+        UniqueSocket c = pf_test::Connect(port);
+        CHECK(pf_test::ClosedByPeer(c.get()));
+        CHECK_UNTIL(StatusOf(m, t.id).forwards[0].stats.rejectedConnections == 1, 2000, "a client was refused");
+        Sleep(20);  // from the refusal back into select(); a late return only weakens the check
+    };
+    CHECK_MSG(StatusOf(m, t.id).forwards[0].status == rule_status::kListening, "on a");
+    refuseOne(a);
+    SshTunnel moved = t;
+    moved.forwards[0].port = b;
+    m.Apply({moved});
+    CHECK_MSG(StatusOf(m, t.id).forwards[0].status == rule_status::kListening, "on b");
+    m.Apply({t});  // at once: the thread on a still has most of its slice to wait
+    CHECK_MSG(StatusOf(m, t.id).forwards[0].status == rule_status::kListening, "back on a");
+}
+
+// A target the server cannot reach: the client is closed, the code is that forward's lastError,
+// the tunnel stays connected, and no log line names the target.
+void TestLocalForwardRefusedByTheServer() {
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw"));
+    Rig rig;
+    CHECK_EQ(rig.keys->Put("127.0.0.1", srv.port, srv.fingerprint), std::string());
+    const int closedPort = pf_test::ReservePort();
+    pf_test::ReleasePort(closedPort);  // nothing listens there
+    const int listenPort = pf_test::ReservePort();
+    SshTunnel t = rig.Tunnel("127.0.0.1", srv.port, "pw");
+    t.forwards = {LocalForward(listenPort, "127.0.0.1", closedPort)};
+    pf_test::ReleasePort(listenPort);
+    SshManager m(rig.Opts());
+    m.Apply({t});
+    CHECK_UNTIL(StatusText(m, t.id) == ssh_status::kConnected, 5000, "connected");
+    UniqueSocket c = pf_test::Connect(listenPort);
+    CHECK(pf_test::ClosedByPeer(c.get()));
+    CHECK_UNTIL(StatusOf(m, t.id).forwards[0].stats.lastError.code == ssh_err::kChannelRefused, 5000, "the code is kept");
+    CHECK_EQ(StatusText(m, t.id), std::string(ssh_status::kConnected));
+    CHECK(rig.LogsAreClean("127.0.0.1", closedPort, srv.fingerprint));
+}
+
+// At most kMaxSshOpensInFlight clients wait for a channel; one more is closed at once, while the
+// waiting ones still get theirs.
+void TestLocalOpensAreBounded() {
+    pf_test::TcpEchoServer echo;
+    CHECK(echo.Start());
+    pf_test::SshTestServer srv;
+    CHECK(srv.Start(g_server, L"--password pw --delay-direct-ms 3000"));
+    Rig rig;
+    CHECK_EQ(rig.keys->Put("127.0.0.1", srv.port, srv.fingerprint), std::string());
+    const int listenPort = pf_test::ReservePort();
+    SshTunnel t = rig.Tunnel("127.0.0.1", srv.port, "pw");
+    t.forwards = {LocalForward(listenPort, "127.0.0.1", echo.port())};
+    pf_test::ReleasePort(listenPort);
+    SshManagerOptions o = rig.Opts();
+    o.forwardTimeoutMs = 15000;
+    SshManager m(o);
+    m.Apply({t});
+    CHECK_UNTIL(StatusText(m, t.id) == ssh_status::kConnected, 5000, "connected");
+    std::vector<UniqueSocket> waiting;
+    for (int i = 0; i < kMaxSshOpensInFlight; ++i) waiting.push_back(pf_test::Connect(listenPort));
+    CHECK_UNTIL(StatusOf(m, t.id).forwards[0].stats.totalConnections == static_cast<uint64_t>(kMaxSshOpensInFlight), 2500,
+                "every slot taken before the first answer");
+    UniqueSocket extra = pf_test::Connect(listenPort);
+    CHECK(pf_test::ClosedByPeer(extra.get()));
+    const SshForwardStatus f = StatusOf(m, t.id).forwards[0];
+    CHECK_EQ(f.stats.rejectedConnections, static_cast<uint64_t>(1));
+    CHECK_EQ(f.stats.lastError.code, std::string(fwd_err::kConnectionLimit));
+    CHECK(pf_test::RoundTrip(waiting.front().get(), "a waiting client still gets its channel"));
+}
+
 void TestDisabledAndInvalid() {
     Rig rig;
     SshManager m(rig.Opts());
@@ -419,5 +566,10 @@ int main() {
     run("short sessions keep the backoff growing", TestShortSessionsKeepTheBackoffGrowing);
     run("stop is bounded", TestStopIsBounded);
     run("disabled and invalid", TestDisabledAndInvalid);
+    run("local forward", TestLocalForward);
+    run("local forward while down", TestLocalForwardWhileDown);
+    run("local forward refused by the server", TestLocalForwardRefusedByTheServer);
+    run("local opens are bounded", TestLocalOpensAreBounded);
+    run("local listener moves cleanly", TestLocalListenerMovesCleanly);
     return pf_test::TestExitCode();
 }

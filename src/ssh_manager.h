@@ -19,6 +19,11 @@
 //                 server that accepts the login and then ends the session is not logged in to
 //                 every second.
 //
+// Each -L forward is a listener of the tunnel, bound for as long as the tunnel runs -- also while
+// it reconnects, like a TCP rule whose remote is down. A client accepted without a session is
+// closed at once and the reason is that forward's lastError. With a session, a thread per client
+// asks for the channel (at most kMaxSshOpensInFlight waiting); the bytes are then pf_ssh's.
+//
 // Apply(tunnels) matches by id. An unchanged tunnel (operator==) whose supervisor is still
 // trying (connecting, connected, retrying) keeps it; anything else -- changed, removed,
 // disabled, or stopped on a terminal code -- is stopped, and a new or changed enabled tunnel is
@@ -28,7 +33,7 @@
 // Stop: SignalStop() flags everything and returns at once (the App calls it before the engine's
 // Stop, so both run down in parallel); Stop() then waits until kSshStopBudgetMs after the first
 // SignalStop. A supervisor inside SshSession::Open (up to openTimeoutMs; it has no cancel) or
-// inside ForwardRemote with a server that does not answer (up to forwardTimeoutMs), or a node
+// inside ForwardRemote (or a -L opener inside ForwardLocal) with a server that does not answer (up to forwardTimeoutMs), or a node
 // dial whose request is past its abort, is left running: it owns what it uses through
 // shared_ptrs and ends when its call returns. StragglerThreads() counts those.
 //
