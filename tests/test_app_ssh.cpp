@@ -122,15 +122,15 @@ void TestReplaceKeepsOrSwapsTheSecret() {
     const std::string before = ReadFileText(rig.dir.path() + L"\\tunnels.json");
     json noSecret = NewTunnelBody(2222, "");
     CHECK_EQ(rig.Post("api/ssh/" + id, noSecret).status, 200);
-    std::vector<SshTunnel> t1;
+    TunnelSet t1;
     ParseTunnelDocument(ParseJsonNoThrow(ReadFileText(rig.dir.path() + L"\\tunnels.json")), &t1);
-    std::vector<SshTunnel> t0;
+    TunnelSet t0;
     ParseTunnelDocument(ParseJsonNoThrow(before), &t0);
-    CHECK(t1.size() == 1 && t0.size() == 1 && t1[0].secretRef == t0[0].secretRef && t1[0].serverPort == 2222);
+    CHECK(t1.ssh.size() == 1 && t0.ssh.size() == 1 && t1.ssh[0].secretRef == t0.ssh[0].secretRef && t1.ssh[0].serverPort == 2222);
     CHECK_EQ(rig.Post("api/ssh/" + id, NewTunnelBody(2222, "another")).status, 200);
-    std::vector<SshTunnel> t2;
+    TunnelSet t2;
     ParseTunnelDocument(ParseJsonNoThrow(ReadFileText(rig.dir.path() + L"\\tunnels.json")), &t2);
-    CHECK(t2.size() == 1 && t2[0].secretRef != t0[0].secretRef);
+    CHECK(t2.ssh.size() == 1 && t2.ssh[0].secretRef != t0.ssh[0].secretRef);
     CHECK_MSG(CountSecretFiles(rig.dir.path()) == 1, "the replaced secret is deleted");
     json toKey = NewTunnelBody(2222, "");
     toKey["auth"]["kind"] = "key";
@@ -309,6 +309,47 @@ void TestSecretsOutliveACorruptFile() {
     CHECK_MSG(CountSecretFiles(dir.path()) == 1, "the copy is gone: what nothing refers to is pruned");
 }
 
+// One file, two owners: an SSH save keeps the FRP section and the secrets only it refers to.
+void TestSshSaveKeepsTheFrpSection() {
+    pf_test::ScopedTempDir dir;
+    auto start = [&] {
+        AppOptions o;
+        o.dataDir = dir.path();
+        o.localAddrs = [] { return std::vector<std::string>{}; };
+        auto app = std::make_unique<App>(o);
+        app->LoadRules();
+        app->StartEngine();
+        return app;
+    };
+    std::string code;
+    FrpTunnel f;
+    f.id = "p_0123456789abcdef";
+    f.name = "home";
+    f.enabled = false;
+    f.frpcPath = "C:\\frpc.exe";
+    f.serverHost = "frps.example.com";
+    f.tokenRef = SecretStore(dir.path()).Put("a token", &code);
+    {
+        TunnelStore s(dir.path());
+        s.Load();
+        CHECK(s.Save({{}, {f}}, &code));
+    }
+    UiRequest add;
+    add.method = "POST";
+    add.path = "api/ssh";
+    json body = NewTunnelBody(22);
+    body["enabled"] = false;
+    add.body = body.dump();
+    CHECK_EQ(start()->Handle(add).status, 200);
+    start();  // prunes what nothing refers to
+    TunnelStore s(dir.path());
+    const TunnelLoadResult r = s.Load();
+    CHECK(r.set.ssh.size() == 1 && r.set.frp.size() == 1 && r.set.frp[0] == f);
+    std::string token;
+    CHECK_EQ(SecretStore(dir.path()).Get(f.tokenRef, &token), std::string());
+    CHECK_EQ(token, std::string("a token"));
+}
+
 // Saving a tunnel the server refused is the user's "try again", even when nothing in it changed;
 // saving another tunnel is not.
 void TestSavingARefusedTunnelRetriesIt() {
@@ -367,6 +408,7 @@ int main() {
     run("routing and methods", TestRoutingAndMethods);
     run("corrupt tunnels file at start", TestCorruptTunnelsFileAtStart);
     run("secrets outlive a corrupt file", TestSecretsOutliveACorruptFile);
+    run("ssh save keeps the frp section", TestSshSaveKeepsTheFrpSection);
     run("saving a refused tunnel retries it", TestSavingARefusedTunnelRetriesIt);
     run("app stop is bounded", TestAppStopIsBounded);
     return pf_test::TestExitCode();

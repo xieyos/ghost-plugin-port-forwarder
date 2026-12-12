@@ -3,6 +3,7 @@
 
 #include "ssh_tunnels.h"
 #include "test_support.h"
+#include "tunnel_doc.h"
 
 #include <cstdio>
 #include <functional>
@@ -237,24 +238,24 @@ void AcrossRows() {
     r.remotePort = 80;
     SshTunnel t = Good();  // a local forward on 127.0.0.1:8080
     std::string who;
-    CHECK_EQ(ValidateListenAcross({r}, {t}, &who), std::string(rule_err::kListenConflict));
+    CHECK_EQ(ValidateListenAcross({r}, {{t}, {}}, &who), std::string(rule_err::kListenConflict));
     CHECK_EQ(who, t.id);
     Rule udp = r;
     udp.proto = Proto::Udp;
-    CHECK_MSG(ValidateListenAcross({udp}, {t}).empty(), "-L is TCP: a UDP rule on the port is fine");
+    CHECK_MSG(ValidateListenAcross({udp}, {{t}, {}}).empty(), "-L is TCP: a UDP rule on the port is fine");
     Rule off = r;
     off.enabled = false;
-    CHECK_MSG(ValidateListenAcross({off}, {t}).empty(), "a disabled rule listens nowhere");
+    CHECK_MSG(ValidateListenAcross({off}, {{t}, {}}).empty(), "a disabled rule listens nowhere");
     SshTunnel offT = t;
     offT.enabled = false;
-    CHECK_MSG(ValidateListenAcross({r}, {offT}).empty(), "a disabled tunnel listens nowhere");
+    CHECK_MSG(ValidateListenAcross({r}, {{offT}, {}}).empty(), "a disabled tunnel listens nowhere");
     Rule any = r;
     any.listenAddr = "0.0.0.0";
     any.lanAck = true;
-    CHECK_EQ(ValidateListenAcross({any}, {t}), std::string(rule_err::kListenConflict));
+    CHECK_EQ(ValidateListenAcross({any}, {{t}, {}}), std::string(rule_err::kListenConflict));
     Rule other = r;
     other.listenPort = 8081;
-    CHECK_MSG(ValidateListenAcross({other}, {t}).empty(), "another port is fine");
+    CHECK_MSG(ValidateListenAcross({other}, {{t}, {}}).empty(), "another port is fine");
 }
 
 void ChangeRows() {
@@ -275,24 +276,24 @@ void ChangeRows() {
 }
 
 void DocumentRows() {
-    std::vector<SshTunnel> out = {Good()};
+    TunnelSet out{{Good()}, {}};
     CHECK_EQ(ParseTunnelDocument(json{{"v", 1}}, &out), std::string());
-    CHECK_MSG(out.empty(), "no ssh key = no tunnels");
+    CHECK_MSG(out.ssh.empty(), "no ssh key = no tunnels");
     CHECK_EQ(ParseTunnelDocument(json{{"v", 2}, {"ssh", json::array()}}, &out), std::string(rule_err::kBadVersion));
     CHECK_EQ(ParseTunnelDocument(json{{"v", 1}, {"ssh", json::object()}}, &out), std::string(rule_err::kBadDocument));
     CHECK_EQ(ParseTunnelDocument(json::array(), &out), std::string(rule_err::kBadDocument));
-    std::vector<SshTunnel> back;
-    CHECK_EQ(ParseTunnelDocument(TunnelDocumentToJson({Good()}), &back), std::string());
-    CHECK(back.size() == 1 && back[0] == Good());
-    json bad = TunnelDocumentToJson({Good()});
+    TunnelSet back;
+    CHECK_EQ(ParseTunnelDocument(TunnelDocumentToJson({{Good()}, {}}), &back), std::string());
+    CHECK(back.ssh.size() == 1 && back.ssh[0] == Good());
+    json bad = TunnelDocumentToJson({{Good()}, {}});
     bad["ssh"][0]["forwards"][1]["target"]["host"] = "1.1.1.1";
-    std::vector<SshTunnel> untouched = {Good()};
+    TunnelSet untouched{{Good()}, {}};
     CHECK_EQ(ParseTunnelDocument(bad, &untouched), std::string(ssh_cfg_err::kTargetNotLocal));
-    CHECK_MSG(untouched.size() == 1, "out is untouched on failure");
+    CHECK_MSG(untouched.ssh.size() == 1, "out is untouched on failure");
     SshTunnel twin = Good();
     twin.forwards.push_back(LocalFwd("f_0000000000000003", "127.0.0.1", 8080));
-    CHECK_EQ(ParseTunnelDocument(TunnelDocumentToJson({twin}), &untouched), std::string(rule_err::kListenConflict));
-    CHECK_MSG(untouched.size() == 1 && untouched[0] == Good(), "out is untouched on a same-tunnel listen conflict");
+    CHECK_EQ(ParseTunnelDocument(TunnelDocumentToJson({{twin}, {}}), &untouched), std::string(rule_err::kListenConflict));
+    CHECK_MSG(untouched.ssh.size() == 1 && untouched.ssh[0] == Good(), "out is untouched on a same-tunnel listen conflict");
 }
 
 void Ids() {

@@ -35,12 +35,12 @@ void TunnelsRoundTrip() {
         TunnelStore s(dir.path());
         CHECK(s.Load(1).status == LoadStatus::Missing);
         std::string code;
-        CHECK(s.Save({OneTunnel()}, &code));
+        CHECK(s.Save({{OneTunnel()}, {}}, &code));
     }
     TunnelStore again(dir.path());
     TunnelLoadResult r = again.Load(2);
     CHECK(r.status == LoadStatus::Ok);
-    CHECK(r.ssh.size() == 1 && r.ssh[0] == OneTunnel());
+    CHECK(r.set.ssh.size() == 1 && r.set.ssh[0] == OneTunnel());
 }
 
 void CorruptTunnelsRenamedAside() {
@@ -54,7 +54,7 @@ void CorruptTunnelsRenamedAside() {
     std::string code;
     SshTunnel bad = OneTunnel();
     bad.forwards.push_back({"f_0000000000000001", SshForwardDir::Remote, "127.0.0.1", 9000, "8.8.8.8", 53, false});
-    CHECK(!s.Save({bad}, &code));
+    CHECK(!s.Save({{bad}, {}}, &code));
     CHECK_EQ(code, std::string(ssh_cfg_err::kTargetNotLocal));
     CHECK_MSG(!Exists(dir.path() + L"\\tunnels.json"), "a refused save writes nothing");
 }

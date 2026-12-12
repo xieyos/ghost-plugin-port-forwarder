@@ -168,6 +168,12 @@ add_library(pf_core STATIC
   src/engine.cpp
   src/forward_tcp.cpp
   src/forward_udp.cpp
+  src/frp_api.cpp
+  src/frp_manager.cpp
+  src/frp_relay.cpp
+  src/frp_tunnels.cpp
+  src/frpc_config.cpp
+  src/frpc_process.cpp
   src/ghost_api.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
@@ -184,7 +190,10 @@ add_library(pf_core STATIC
   src/ssh_manager.cpp
   src/ssh_tunnels.cpp
   src/tcp_listener.cpp
+  src/tcp_pump.cpp
+  src/tunnel_book.cpp
   src/tunnel_client.cpp
+  src/tunnel_doc.cpp
   src/tunnel_store.cpp
   src/ui_assets.cpp
   src/ui_server.cpp

@@ -62,8 +62,10 @@ App::App(AppOptions opts) : opts_(std::move(opts)), store_(opts_.dataDir) {
     eo.clock = opts_.clock;
     eo.stopBudgetMs = opts_.engineStopBudgetMs;
     engine_ = std::make_unique<Engine>(std::move(eo));
+    book_ = std::make_shared<TunnelBook>(opts_.dataDir);
     SshApiOptions so;
     so.dataDir = opts_.dataDir;
+    so.book = book_;
     so.tunnel = opts_.tunnel;
     so.egressPermitted = opts_.egressPermitted;
     so.log = opts_.log;
@@ -71,6 +73,16 @@ App::App(AppOptions opts) : opts_(std::move(opts)), store_(opts_.dataDir) {
     so.manager = opts_.sshManager;
     so.manager.stopBudgetMs = opts_.engineStopBudgetMs;
     ssh_ = std::make_unique<SshApi>(std::move(so));
+    FrpApiOptions fo;
+    fo.dataDir = opts_.dataDir;
+    fo.book = book_;
+    fo.tunnel = opts_.tunnel;
+    fo.egressPermitted = opts_.egressPermitted;
+    fo.log = opts_.log;
+    fo.localAddrs = [this] { return LocalAddrs(true); };
+    fo.manager = opts_.frpManager;
+    fo.manager.stopBudgetMs = opts_.engineStopBudgetMs;
+    frp_ = std::make_unique<FrpApi>(std::move(fo));
 }
 
 App::~App() { Stop(); }
@@ -85,7 +97,8 @@ void App::Log(LogLevel level, const std::string& text, const LogFields& fields) 
 
 LoadResult App::LoadRules() {
     LoadResult r = store_.Load();
-    sshLoad_ = ssh_->Load();
+    tunnelLoad_ = book_->Load();
+    ssh_->Load();
     std::lock_guard<std::mutex> lock(stateMu_);
     rules_ = r.rules;
     load_ = r;
@@ -97,16 +110,17 @@ LoadResult App::LoadRules() {
 void App::StartEngine() {
     std::lock_guard<std::mutex> w(writeMu_);
     if (stopping_.load()) return;
-    if (sshLoad_.status == LoadStatus::Corrupt) {
-        const std::string aside = FileNameOf(sshLoad_.corruptPath);
-        Log(LogLevel::Warn, "tunnels.json could not be used (" + sshLoad_.code + ")" +
+    if (tunnelLoad_.status == LoadStatus::Corrupt) {
+        const std::string aside = FileNameOf(tunnelLoad_.corruptPath);
+        Log(LogLevel::Warn, "tunnels.json could not be used (" + tunnelLoad_.code + ")" +
                                 (aside.empty() ? std::string() : ", renamed aside to " + aside));
-    } else if (sshLoad_.status == LoadStatus::Unreadable) {
+    } else if (tunnelLoad_.status == LoadStatus::Unreadable) {
         Log(LogLevel::Warn,
-            "tunnels.json could not be read (" + sshLoad_.code + "); SSH tunnel changes are refused until it can");
+            "tunnels.json could not be read (" + tunnelLoad_.code + "); tunnel changes are refused until it can");
     }
     ApplyRules(Rules());
     ssh_->Start();
+    frp_->Start();
 }
 
 void App::ApplyRules(const std::vector<Rule>& rules) {
@@ -141,9 +155,11 @@ std::vector<RuleStatus> App::StatusesForPage() {
 void App::Stop() {
     stopping_.store(true);
     ++engineBusy_;
-    ssh_->SignalStop();  // first: SSH supervisors and listeners run down while the engine stops
+    ssh_->SignalStop();  // first: the tunnels run down while the engine stops
+    frp_->SignalStop();
     engine_->Stop();     // ends an Apply in progress early (engine.h)
     ssh_->Stop();        // within the same budget, counted from SignalStop
+    frp_->Stop();
     // Then wait out a write that passed its stopping_ check before it was set: after Stop()
     // returns, no write is between Save and Apply any more, so nothing is saved that the
     // shutdown does not know about. Bounded: the Apply in it returns at once now.
@@ -230,17 +246,19 @@ UiResponse App::Handle(const UiRequest& req) {
         if (action == "delete") return DeleteRule(id);
         return SetEnabled(id, action == "enable");
     }
-    if (p == "api/ssh" || p.compare(0, 8, "api/ssh/") == 0) return Ssh(req);
+    for (const std::string& root : {std::string("api/ssh"), std::string("api/frp")}) {
+        if (p == root || p.compare(0, root.size() + 1, root + "/") == 0) return Tunnels(req);
+    }
     return Err(404, ui_err::kNotFound);
 }
 
-UiResponse App::Ssh(const UiRequest& req) {
+UiResponse App::Tunnels(const UiRequest& req) {
     if (req.method != "POST") return Err(405, ui_err::kMethodNotAllowed);
     UiResponse refused;
     if (RefuseWrite(&refused)) return refused;
     std::lock_guard<std::mutex> w(writeMu_);
     if (RefuseWrite(&refused)) return refused;
-    return ssh_->Handle(req, Rules());
+    return req.path.compare(0, 7, "api/frp") == 0 ? frp_->Handle(req, Rules()) : ssh_->Handle(req, Rules());
 }
 
 UiResponse App::Asset(const std::string& name) {
@@ -307,6 +325,7 @@ UiResponse App::State() {
     }
     out["rules"] = list;
     out["ssh"] = ssh_->StateJson();
+    out["frp"] = frp_->StateJson();
     out["egressPermitted"] = opts_.egressPermitted;
     return JsonResponse(200, out);
 }
@@ -338,7 +357,7 @@ UiResponse App::Commit(std::vector<Rule> next, const char* what, const Rule& rul
     std::string code = ValidateSet(next, &offending);
     if (!code.empty()) return Err(400, code, offending);
     std::string tunnelId;
-    code = ssh_->ListenConflictWithRules(next, &tunnelId);
+    code = ValidateListenAcross(next, book_->Get(), &tunnelId);
     if (!code.empty()) {
         json j = json::object();
         j["error"] = code;

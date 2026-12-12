@@ -1,6 +1,6 @@
 // The SSH tunnel model and its validation. Pure logic: no I/O, no system state.
 //
-// The SSH section of tunnels.json (and the body of the page's api/ssh routes):
+// The SSH section of tunnels.json (tunnel_doc.h has the whole file; and the body of the page's api/ssh routes):
 //
 //   {"v":1,"ssh":[{"id":"s_<16hex>","name":"...","enabled":true,
 //     "server":{"host":"example.com","port":22},"user":"me",
@@ -111,15 +111,6 @@ std::string ValidateSshTunnelChange(const SshTunnel* before, const SshTunnel& af
 // too_many_tunnels, duplicate_id (tunnel ids; forward ids across every tunnel), listen_conflict
 // (two local forwards of one tunnel, or of two ENABLED tunnels). `offendingId` receives the tunnel id involved.
 std::string ValidateSshSet(const std::vector<SshTunnel>& tunnels, std::string* offendingId = nullptr);
-// listen_conflict between an enabled TCP rule and a local forward of an enabled tunnel.
-// `offendingId` receives the tunnel id.
-std::string ValidateListenAcross(const std::vector<Rule>& rules, const std::vector<SshTunnel>& tunnels,
-                                 std::string* offendingId = nullptr);
-
-// v == 1, "ssh" absent (no tunnels) or an array of tunnels that each parse and pass the stored
-// check, then ValidateSshSet. `out` untouched on failure.
-std::string ParseTunnelDocument(const json& doc, std::vector<SshTunnel>* out);
-json TunnelDocumentToJson(const std::vector<SshTunnel>& tunnels);
 
 // "" when the RNG failed.
 std::string NewTunnelId();

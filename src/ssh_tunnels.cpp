@@ -1,6 +1,7 @@
 #include "ssh_tunnels.h"
 
 #include "random_hex.h"
+#include "tunnel_fields.h"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -10,26 +11,9 @@
 
 namespace pf {
 
+using namespace tunnel_fields;
+
 namespace {
-
-bool PortInRange(int p) { return p >= 1 && p <= 65535; }
-
-bool IdShaped(const std::string& s, char prefix) {
-    if (s.size() != 18 || s[0] != prefix || s[1] != '_') return false;
-    for (size_t i = 2; i < s.size(); ++i) {
-        const char c = s[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-    }
-    return true;
-}
-
-// A port field: present and an integer. Out of int range reads as -1 (then fails validation).
-bool GetPort(const json& obj, const char* key, int* out) {
-    long long v = 0;
-    if (!JsonGetInt64(obj, key, &v)) return false;
-    *out = (v < 0 || v > 65535) ? -1 : static_cast<int>(v);
-    return true;
-}
 
 std::string ParseForward(const json& j, SshForward* out) {
     if (!j.is_object()) return ssh_cfg_err::kBadForward;
@@ -70,13 +54,6 @@ json ForwardToJson(const SshForward& f) {
     return j;
 }
 
-bool Contains(const std::vector<std::string>& v, const std::string& s) {
-    for (const auto& x : v) {
-        if (x == s) return true;
-    }
-    return false;
-}
-
 // needsMembership(f): whether a local forward's listen address must be one of localAddrs.
 template <typename NeedsMembership>
 std::string Validate(const SshTunnel& t, const std::vector<std::string>* localAddrs, NeedsMembership needsMembership) {
@@ -89,17 +66,8 @@ std::string Validate(const SshTunnel& t, const std::vector<std::string>* localAd
     if (!t.passphraseRef.empty()) {
         if (t.authKind != SshAuthKind::Key || !IsSecretRefShaped(t.passphraseRef)) return ssh_cfg_err::kBadAuth;
     }
-    switch (t.egress) {
-        case EgressKind::Direct:
-        case EgressKind::Active:
-            if (!t.nodeId.empty()) return rule_err::kBadNodeId;
-            break;
-        case EgressKind::Node:
-            if (!IsNodeIdShaped(t.nodeId)) return rule_err::kBadNodeId;
-            break;
-        default:
-            return rule_err::kBadEgress;
-    }
+    const std::string egress = ValidateEgress(t.egress, t.nodeId);
+    if (!egress.empty()) return egress;
     if (t.forwards.size() > kMaxForwardsPerTunnel) return ssh_cfg_err::kBadForwards;
     for (const SshForward& f : t.forwards) {
         if (!IsForwardIdShaped(f.id)) return ssh_cfg_err::kBadForwardId;
@@ -201,21 +169,8 @@ std::string ParseSshTunnel(const json& j, SshTunnel* out) {
     if (JsonHas(*auth, "passphraseRef") && !JsonGetString(*auth, "passphraseRef", &t.passphraseRef)) {
         return ssh_cfg_err::kBadAuth;
     }
-    if (JsonHas(j, "egress")) {
-        const json& e = j["egress"];
-        std::string ek;
-        if (!JsonGetString(e, "kind", &ek)) return rule_err::kBadEgress;
-        if (ek == "direct") {
-            t.egress = EgressKind::Direct;
-        } else if (ek == "active") {
-            t.egress = EgressKind::Active;
-        } else if (ek == "node") {
-            t.egress = EgressKind::Node;
-            if (!JsonGetString(e, "nodeId", &t.nodeId)) return rule_err::kBadNodeId;
-        } else {
-            return rule_err::kBadEgress;
-        }
-    }
+    const std::string egress = ParseEgress(j, &t.egress, &t.nodeId);
+    if (!egress.empty()) return egress;
     if (JsonHas(j, "forwards")) {
         const json& fw = j["forwards"];
         if (!fw.is_array()) return ssh_cfg_err::kBadForwards;
@@ -240,9 +195,7 @@ json SshTunnelToJson(const SshTunnel& t) {
     json auth = json{{"kind", t.authKind == SshAuthKind::Key ? "key" : "password"}, {"secretRef", t.secretRef}};
     if (!t.passphraseRef.empty()) auth["passphraseRef"] = t.passphraseRef;
     j["auth"] = auth;
-    json egress = json{{"kind", EgressKindName(t.egress)}};
-    if (t.egress == EgressKind::Node) egress["nodeId"] = t.nodeId;
-    j["egress"] = egress;
+    j["egress"] = EgressToJson(t.egress, t.nodeId);
     json fw = json::array();
     for (const SshForward& f : t.forwards) fw.push_back(ForwardToJson(f));
     j["forwards"] = fw;
@@ -311,53 +264,6 @@ std::string ValidateSshSet(const std::vector<SshTunnel>& tunnels, std::string* o
         }
     }
     return std::string();
-}
-
-std::string ValidateListenAcross(const std::vector<Rule>& rules, const std::vector<SshTunnel>& tunnels,
-                                 std::string* offendingId) {
-    for (const SshTunnel& t : tunnels) {
-        if (!t.enabled) continue;
-        for (const SshForward& f : t.forwards) {
-            if (f.dir != SshForwardDir::Local) continue;
-            for (const Rule& r : rules) {
-                if (!r.enabled || r.proto != Proto::Tcp) continue;
-                if (ListenEndpointsOverlap(r.listenAddr, r.listenPort, f.addr, f.port)) {
-                    if (offendingId) *offendingId = t.id;
-                    return rule_err::kListenConflict;
-                }
-            }
-        }
-    }
-    return std::string();
-}
-
-std::string ParseTunnelDocument(const json& doc, std::vector<SshTunnel>* out) {
-    if (!doc.is_object()) return rule_err::kBadDocument;
-    long long v = 0;
-    if (!JsonGetInt64(doc, "v", &v) || v != 1) return rule_err::kBadVersion;
-    std::vector<SshTunnel> parsed;
-    const auto ssh = doc.find("ssh");
-    if (ssh != doc.end()) {
-        if (!ssh->is_array()) return rule_err::kBadDocument;
-        if (ssh->size() > kMaxSshTunnels) return ssh_cfg_err::kTooManyTunnels;
-        for (const json& j : *ssh) {
-            SshTunnel t;
-            std::string code = ParseSshTunnel(j, &t);
-            if (code.empty()) code = ValidateStoredSshTunnel(t);
-            if (!code.empty()) return code;
-            parsed.push_back(std::move(t));
-        }
-    }
-    const std::string code = ValidateSshSet(parsed);
-    if (!code.empty()) return code;
-    *out = std::move(parsed);
-    return std::string();
-}
-
-json TunnelDocumentToJson(const std::vector<SshTunnel>& tunnels) {
-    json list = json::array();
-    for (const SshTunnel& t : tunnels) list.push_back(SshTunnelToJson(t));
-    return json{{"v", 1}, {"ssh", list}};
 }
 
 std::string NewTunnelId() {

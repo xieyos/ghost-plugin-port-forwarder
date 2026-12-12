@@ -46,6 +46,15 @@ pf_add_test(test_rules unit
 pf_add_test(test_ssh_tunnels unit
   SOURCES test_ssh_tunnels.cpp)
 
+pf_add_test(test_frp_tunnels unit
+  SOURCES test_frp_tunnels.cpp)
+
+pf_add_test(test_tunnel_doc unit
+  SOURCES test_tunnel_doc.cpp)
+
+pf_add_test(test_frpc_config unit
+  SOURCES test_frpc_config.cpp)
+
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
 
@@ -114,6 +123,45 @@ pf_add_test(test_app_ssh integration
   ARGS "$<TARGET_FILE:pf_ssh_testserver>"
   DEPENDS cargo-build_pf_ssh_testserver)
 set_tests_properties(test_app_ssh PROPERTIES TIMEOUT 120)
+
+# frpc's stand-in (tests/fake_frpc_main.cpp): test-only, never ships. The plugin never ships the
+# real one either -- the user brings it.
+add_executable(pf_fake_frpc fake_frpc_main.cpp)
+pf_strict(pf_fake_frpc)
+target_link_libraries(pf_fake_frpc PRIVATE pf_test_support)
+
+pf_add_test(test_frpc_process integration
+  SOURCES test_frpc_process.cpp
+  ARGS "$<TARGET_FILE:pf_fake_frpc>"
+  DEPENDS pf_fake_frpc)
+
+pf_add_test(test_frp_relay functional
+  SOURCES test_frp_relay.cpp
+  LIBS pf_fake_ghost)
+
+pf_add_test(test_frp_manager integration
+  SOURCES test_frp_manager.cpp
+  ARGS "$<TARGET_FILE:pf_fake_frpc>"
+  DEPENDS pf_fake_frpc
+  LIBS pf_fake_ghost)
+set_tests_properties(test_frp_manager PROPERTIES TIMEOUT 120)
+
+pf_add_test(test_app_frp integration
+  SOURCES test_app_frp.cpp
+  ARGS "$<TARGET_FILE:pf_fake_frpc>"
+  DEPENDS pf_fake_frpc)
+set_tests_properties(test_app_frp PROPERTIES TIMEOUT 120)
+
+# The same against a real frpc and frps, which the developer brings (never downloaded, never in
+# CI): the test is registered only when their directory is given. It is always compiled.
+set(PF_REAL_FRP_DIR "" CACHE PATH "A directory with frpc.exe and frps.exe (0.72.0 or later) for test_real_frp")
+add_executable(test_real_frp test_real_frp.cpp)
+pf_strict(test_real_frp)
+target_link_libraries(test_real_frp PRIVATE pf_test_support)
+if(PF_REAL_FRP_DIR)
+  add_test(NAME test_real_frp COMMAND test_real_frp "${PF_REAL_FRP_DIR}")
+  set_tests_properties(test_real_frp PROPERTIES LABELS integration TIMEOUT 300)
+endif()
 
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp

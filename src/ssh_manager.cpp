@@ -112,25 +112,15 @@ DWORD Backoff(const SshManagerOptions& o, int failures) { return o.backoff ? o.b
 // "" and a session; or a code (`offered` gets the server's fingerprint on the two host-key codes).
 std::string Connect(SshConnShared& s, std::shared_ptr<SshSession>* out, std::string* offered) {
     const SshTunnel& t = s.cfg;
-    if (t.egress == EgressKind::Direct) {
-        if (!s.opts.egressPermitted) return tunnel_err::kPermissionMissing;
-    } else {
-        if (!s.opts.tunnel) return tunnel_err::kNeedsGhost;
-        std::string avail;
-        try {
-            avail = s.opts.tunnel->Availability();
-        } catch (...) {
-            avail = api_err::kGhostUnavailable;
-        }
-        if (!avail.empty()) return avail;
-    }
+    std::string code = EgressAvailability(t.egress, s.opts.tunnel.get(), s.opts.egressPermitted);
+    if (!code.empty()) return code;
     if (!s.opts.secrets) return secret_err::kMissing;
     SshOpenOptions o;
     o.user = t.user;
     o.timeoutMs = s.opts.openTimeoutMs;
     o.keepaliveSec = s.opts.keepaliveSec;
     o.auth.kind = t.authKind == SshAuthKind::Key ? SshAuth::Kind::Key : SshAuth::Kind::Password;
-    std::string code = s.opts.secrets->Get(t.secretRef, &o.auth.secret);
+    code = s.opts.secrets->Get(t.secretRef, &o.auth.secret);
     if (code.empty() && !t.passphraseRef.empty()) code = s.opts.secrets->Get(t.passphraseRef, &o.auth.passphrase);
     auto wipe = [&] {
         SecureWipe(&o.auth.secret);

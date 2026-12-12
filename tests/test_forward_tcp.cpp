@@ -16,6 +16,7 @@
 #include "gate_clock.h"
 #include "port_reserve.h"
 #include "tcp_client.h"
+#include "tcp_pump.h"
 #include "test_support.h"
 #include "tunnel_client.h"
 #include "tunnel_source.h"
