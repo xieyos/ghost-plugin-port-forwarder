@@ -171,6 +171,7 @@ add_library(pf_core STATIC
   src/ghost_api.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
+  src/host_key_store.cpp
   src/json_file_store.cpp
   src/local_addrs.cpp
   src/paths.cpp
@@ -181,6 +182,7 @@ add_library(pf_core STATIC
   src/ssh_client.cpp
   src/ssh_tunnels.cpp
   src/tunnel_client.cpp
+  src/tunnel_store.cpp
   src/ui_assets.cpp
   src/ui_server.cpp
 )
