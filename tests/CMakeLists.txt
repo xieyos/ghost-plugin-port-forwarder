@@ -221,7 +221,7 @@ pf_add_test(test_imports unit
   DEPENDS port-forwarder)
 
 # ---- Checks written in Python (standard library only) ----------------------------------
-# Python is optional on a developer machine: without it these two are reported Skipped (exit
+# Python is optional on a developer machine: without it these are reported Skipped (exit
 # 77), never passed. CI sets PF_REQUIRE_PACK_TEST=ON, which turns a missing Python or SDK
 # into a failure -- a check that can silently skip is no check in CI.
 option(PF_REQUIRE_PACK_TEST "Fail (rather than skip) when Python or the plugin SDK is missing" OFF)
@@ -263,6 +263,20 @@ if(PF_REQUIRE_PACK_TEST)
   list(APPEND PF_PACK_ARGS --require)
 endif()
 pf_add_py_test(test_pack functional ${PF_PACK_ARGS})
+
+# The Tunnels tab of the page in headless Microsoft Edge, against the real exe. Skipped without
+# Edge, which CI's image has.
+set(PF_PAGE_ARGS
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_page.py"
+  --exe "$<TARGET_FILE:port-forwarder>"
+  --ssh-server "$<TARGET_FILE:pf_ssh_testserver>")
+if(PF_REQUIRE_PACK_TEST)
+  list(APPEND PF_PAGE_ARGS --require)
+endif()
+pf_add_py_test(test_page integration ${PF_PAGE_ARGS})
+if(TEST test_page)
+  set_tests_properties(test_page PROPERTIES TIMEOUT 300)
+endif()
 
 # The workflows parse as YAML (no plain scalar with ": "), actions are pinned, SDK refs agree.
 pf_add_py_test(test_workflows unit

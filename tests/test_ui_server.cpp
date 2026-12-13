@@ -216,6 +216,8 @@ void ServesThePageWithItsHeaders() {
     CHECK(page.body.find("app.js") != std::string::npos);
     CHECK(std::to_string(page.body.size()) == page.Header("Content-Length"));
 
+    const HttpReply tunnels = rig->Get("tunnels.js");
+    CHECK(tunnels.status == 200 && tunnels.body.find("pfApp") != std::string::npos);
     const HttpReply js = rig->Get("app.js");
     CHECK(js.status == 200 && js.Header("Content-Type") == "text/javascript; charset=utf-8" && !js.body.empty());
     const HttpReply css = rig->Get("app.css");

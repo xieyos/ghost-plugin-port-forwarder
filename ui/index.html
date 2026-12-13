@@ -8,6 +8,7 @@
 <title>Port Forwarder</title>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
+<script src="tunnels.js" defer></script>
 </head>
 <body>
 <header class="bar">
@@ -20,6 +21,12 @@
 
 <div id="banners"></div>
 
+<div class="tabs" role="tablist">
+  <button id="tab-rules" type="button" role="tab" aria-selected="true" aria-controls="view-rules" data-i18n="tab_rules">Rules</button>
+  <button id="tab-tunnels" type="button" role="tab" aria-selected="false" aria-controls="view-tunnels" data-i18n="tab_tunnels">Tunnels</button>
+</div>
+
+<div id="view-rules" role="tabpanel" aria-labelledby="tab-rules">
 <section id="editor" class="card" hidden>
   <h2 id="editorTitle"></h2>
   <form id="ruleForm" novalidate autocomplete="off">
@@ -79,6 +86,94 @@
   </table>
   <p id="empty" class="muted" hidden data-i18n="no_rules">No rules yet.</p>
 </main>
+</div>
+
+<div id="view-tunnels" role="tabpanel" aria-labelledby="tab-tunnels" hidden>
+<div class="actions first">
+  <button id="addSsh" type="button" class="primary" data-i18n="add_ssh">Add SSH tunnel</button>
+  <button id="addFrp" type="button" class="primary" data-i18n="add_frp">Add FRP tunnel</button>
+</div>
+
+<section id="sshEditor" class="card" hidden>
+  <h2 id="sTitle"></h2>
+  <form id="sshForm" novalidate autocomplete="off">
+    <div class="grid">
+      <label><span data-i18n="f_name">Name</span>
+        <input id="sName" type="text" maxlength="64"></label>
+      <label><span data-i18n="tf_server">Server</span>
+        <input id="sHost" type="text" maxlength="253" spellcheck="false"></label>
+      <label><span data-i18n="tf_server_port">Server port</span>
+        <input id="sPort" type="number" min="1" max="65535"></label>
+      <label><span data-i18n="tf_user">User name</span>
+        <input id="sUser" type="text" maxlength="255" spellcheck="false"></label>
+      <label><span data-i18n="tf_auth">Sign in with</span>
+        <select id="sAuth">
+          <option value="password" data-i18n="auth_password">Password</option>
+          <option value="key" data-i18n="auth_key">Private key</option>
+        </select></label>
+      <label id="sSecretRow"><span data-i18n="tf_password">Password</span>
+        <input id="sSecret" type="password" autocomplete="new-password"></label>
+      <label id="sPassRow"><span data-i18n="tf_passphrase">Key passphrase</span>
+        <input id="sPass" type="password" autocomplete="new-password"></label>
+      <label id="sKeyFileRow"><span data-i18n="tf_key_file">Read the key from a file</span>
+        <input id="sKeyFile" type="file"></label>
+      <label id="sKeyRow" class="full"><span data-i18n="tf_key">Private key</span>
+        <textarea id="sKey" rows="4" spellcheck="false" autocomplete="off"></textarea></label>
+      <label class="wide"><span data-i18n="f_egress">Egress</span>
+        <select id="sEgress"></select></label>
+      <label class="check"><input id="sEnabled" type="checkbox"> <span data-i18n="f_enabled">Enabled</span></label>
+    </div>
+    <p id="sEgressHint" class="hint" hidden></p>
+    <h3 data-i18n="h_forwards">Forwards</h3>
+    <div id="sForwards"></div>
+    <button id="addForward" type="button" data-i18n="add_forward">Add forward</button>
+    <p id="sError" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="sSave" type="submit" class="primary" data-i18n="save">Save</button>
+      <button id="sCancel" type="button" data-i18n="cancel">Cancel</button>
+    </div>
+  </form>
+</section>
+
+<section id="frpEditor" class="card" hidden>
+  <h2 id="pTitle"></h2>
+  <form id="frpForm" novalidate autocomplete="off">
+    <div class="grid">
+      <label><span data-i18n="f_name">Name</span>
+        <input id="pName" type="text" maxlength="64"></label>
+      <label><span data-i18n="tf_server">Server</span>
+        <input id="pHost" type="text" maxlength="253" spellcheck="false"></label>
+      <label><span data-i18n="tf_server_port">Server port</span>
+        <input id="pPort" type="number" min="1" max="65535"></label>
+      <label><span data-i18n="tf_token">Token</span>
+        <input id="pToken" type="password" autocomplete="new-password"></label>
+      <label class="full"><span data-i18n="tf_frpc">Full path of frpc.exe</span>
+        <input id="pFrpc" type="text" maxlength="1024" spellcheck="false"></label>
+      <label class="wide"><span data-i18n="f_egress">Egress</span>
+        <select id="pEgress"></select></label>
+      <label id="pClearTokenRow" class="check"><input id="pClearToken" type="checkbox"> <span data-i18n="tf_clear_token">Remove the saved token</span></label>
+      <label class="check"><input id="pTls" type="checkbox"> <span data-i18n="tf_tls">TLS</span></label>
+      <label class="check"><input id="pEnabled" type="checkbox"> <span data-i18n="f_enabled">Enabled</span></label>
+    </div>
+    <p class="hint" data-i18n="frpc_hint"></p>
+    <p id="pEgressHint" class="hint" hidden></p>
+    <h3 data-i18n="h_proxies">Proxies</h3>
+    <div id="pProxies"></div>
+    <button id="addProxy" type="button" data-i18n="add_proxy">Add proxy</button>
+    <h3 data-i18n="h_visitors">Visitors</h3>
+    <div id="pVisitors"></div>
+    <button id="addVisitor" type="button" data-i18n="add_visitor">Add visitor</button>
+    <p id="pError" class="error" role="alert" hidden></p>
+    <div class="actions">
+      <button id="pSave" type="submit" class="primary" data-i18n="save">Save</button>
+      <button id="pCancel" type="button" data-i18n="cancel">Cancel</button>
+    </div>
+  </form>
+</section>
+
+<div id="tunnelCards"></div>
+<p id="noTunnels" class="muted" hidden data-i18n="no_tunnels">No tunnels yet.</p>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>

@@ -1,7 +1,7 @@
 // Unit, source level: what the page's files must never contain, and that the page can name
 // every code the plugin answers with.
 //
-//   * app.js puts text into the DOM only as text: no innerHTML, outerHTML,
+//   * app.js and tunnels.js put text into the DOM only as text: no innerHTML, outerHTML,
 //     insertAdjacentHTML, document.write, eval, new Function, string timers, or style
 //     attributes (the CSP would block those anyway; the rule is that they are never written).
 //     No alert/confirm/prompt/window.open: inside Ghost's sandboxed iframe they do nothing.
@@ -9,9 +9,9 @@
 //     no fetch of an absolute path.
 //   * index.html has no inline script, no inline event handler and no style attribute (the
 //     CSP, default-src 'self', would refuse them -- the page would silently not work).
-//   * Every code in the plugin's code namespaces (rule_err, store_err, fwd_err, rule_status,
-//     tunnel_err, api_err, ui_err, app_err) and every upstream.tunnel code of
-//     spec-errors.md section 9 has an entry in app.js's CODES table.
+//   * Every code in the plugin's code namespaces (the list in EveryCodeHasText), every
+//     upstream.tunnel code of spec-errors.md section 9 and every phase frpc reports for a proxy
+//     has an entry in app.js's CODES table.
 //
 // argv[1] = the ui directory, argv[2] = the src directory.
 
@@ -55,19 +55,19 @@ std::vector<std::string> CodesIn(const std::string& header, const std::string& n
     return out;
 }
 
-void AppJsWritesOnlyText(const std::string& js) {
-    CHECK_MSG(js.size() > 1000, "app.js was read");
+void ScriptWritesOnlyText(const std::string& name, const std::string& js) {
+    CHECK_MSG(js.size() > 1000, (name + " was read").c_str());
     const char* forbidden[] = {
         "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
         "setTimeout(\"", "setInterval(\"", "setTimeout('", "setInterval('", "alert(", "confirm(", "prompt(",
         "window.open", "setAttribute(\"style\"", "setAttribute('style'", "cssText", "srcdoc", "javascript:",
         "http:", "https:", "fetch(\"/", "fetch('/", "\"//", "'//"};
     for (const char* f : forbidden) {
-        CHECK_MSG(js.find(f) == std::string::npos, (std::string("app.js contains ") + f).c_str());
+        CHECK_MSG(js.find(f) == std::string::npos, (name + " contains " + f).c_str());
     }
     // It does use the safe way, so the check above is not vacuous.
-    CHECK(js.find("textContent") != std::string::npos);
-    CHECK(js.find("fetch(path") != std::string::npos);
+    CHECK_MSG(js.find("textContent") != std::string::npos, name.c_str());
+    CHECK_MSG(js.find("fetch(") == std::string::npos || name == "app.js", "only app.js talks to the plugin");
 }
 
 // The body of `function <name>(` up to its matching closing brace ("" if not found).
@@ -124,7 +124,10 @@ void IndexHtmlHasNoInlineCode(const std::string& html) {
     CHECK_MSG(html.find(" style=") == std::string::npos, "index.html has a style attribute");
     CHECK(html.find("<style") == std::string::npos);
     CHECK(html.find("http:") == std::string::npos && html.find("https:") == std::string::npos);
-    CHECK(html.find("<script src=\"app.js\"") != std::string::npos);
+    // Deferred scripts run in document order: tunnels.js uses what app.js exports.
+    const size_t app = html.find("<script src=\"app.js\" defer>");
+    const size_t tunnels = html.find("<script src=\"tunnels.js\" defer>");
+    CHECK(app != std::string::npos && tunnels != std::string::npos && app < tunnels);
     CHECK(html.find("href=\"app.css\"") != std::string::npos);
     CHECK(html.find("<meta name=\"color-scheme\" content=\"light dark\">") != std::string::npos);
 }
@@ -145,6 +148,10 @@ void EveryCodeHasText(const std::string& js) {
         {L"rules.h", "rule_err"},         {L"json_file_store.h", "store_err"},{L"forward_common.h", "fwd_err"},
         {L"forward_common.h", "rule_status"}, {L"tunnel_client.h", "tunnel_err"}, {L"ghost_api.h", "api_err"},
         {L"ui_server.h", "ui_err"},       {L"app.h", "app_err"},
+        {L"ssh_tunnels.h", "ssh_cfg_err"}, {L"ssh_api.h", "ssh_api_err"}, {L"ssh_client.h", "ssh_err"},
+        {L"ssh_manager.h", "ssh_status"}, {L"ssh_manager.h", "ssh_fwd_status"}, {L"ssh_manager.h", "ssh_run_err"},
+        {L"host_key_store.h", "hostkey_err"}, {L"secret_store.h", "secret_err"},
+        {L"frp_tunnels.h", "frp_cfg_err"}, {L"frpc_config.h", "frp_run_err"}, {L"frp_manager.h", "frp_run_err"},
     };
     std::vector<std::string> codes;
     for (const Source& s : sources) {
@@ -160,6 +167,10 @@ void EveryCodeHasText(const std::string& js) {
                            "plugin_not_running",  "tunnel_unsupported",  "tunnel_limit",
                            "tunnel_failed",       "tunnel_unavailable"};
     for (const char* g : ghost) codes.push_back(g);
+    // frpc's own words for a proxy's phase ("start error"), looked up with '_' for the space.
+    for (const char* f : {"running", "start_error", "new", "wait_start", "check_failed", "closed", "waiting"}) {
+        codes.push_back(f);
+    }
 
     const size_t table = js.find("var CODES = {");
     CHECK(table != std::string::npos);
@@ -177,7 +188,7 @@ void EveryCodeHasText(const std::string& js) {
         CHECK_MSG(first == std::string::npos || tail.find(key, first + 1) == std::string::npos,
                   ("two texts for code " + c).c_str());
     }
-    CHECK(codes.size() > 60);
+    CHECK(codes.size() > 110);
 }
 
 std::wstring Backslashes(std::wstring p) {
@@ -196,7 +207,9 @@ int wmain(int argc, wchar_t** argv) {
     g_ui = Backslashes(argv[1]);
     g_src = Backslashes(argv[2]);
     const std::string js = ReadAll(g_ui + L"\\app.js");
-    AppJsWritesOnlyText(js);
+    ScriptWritesOnlyText("app.js", js);
+    CHECK(js.find("fetch(path") != std::string::npos);
+    ScriptWritesOnlyText("tunnels.js", ReadAll(g_ui + L"\\tunnels.js"));
     IndexHtmlHasNoInlineCode(ReadAll(g_ui + L"\\index.html"));
     CssHasNoUrls(ReadAll(g_ui + L"\\app.css"));
     EveryCodeHasText(js);

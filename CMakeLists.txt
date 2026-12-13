@@ -140,11 +140,11 @@ set(PF_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 configure_file(src/build_info.h.in "${PF_GEN_DIR}/build_info.h" @ONLY)
 configure_file(src/version.rc.in "${PF_GEN_DIR}/version.rc" @ONLY)
 
-# The management page: three files compiled into the exe as RCDATA (ui_assets.cpp). The
+# The management page: its files compiled into the exe as RCDATA (ui_assets.cpp). The
 # resource script is generated so that it can name them by absolute path; OBJECT_DEPENDS
 # makes an edited page rebuild the resources.
 set(PF_UI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ui")
-set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/app.css")
+set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/tunnels.js" "${PF_UI_DIR}/app.css")
 configure_file(src/resources.rc.in "${PF_GEN_DIR}/resources.rc" @ONLY)
 set_source_files_properties("${PF_GEN_DIR}/resources.rc" PROPERTIES OBJECT_DEPENDS "${PF_UI_FILES}")
 
