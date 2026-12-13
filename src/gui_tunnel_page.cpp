@@ -35,7 +35,8 @@ void RemoveRow(const std::shared_ptr<slint::VectorModel<T>>& model, int index) {
     if (index >= 0 && static_cast<size_t>(index) < model->row_count()) model->erase(static_cast<size_t>(index));
 }
 
-// The text of a private key file, "" when it cannot be read or is too large to be one.
+// The text of a private key file, "" when it cannot be read, is too large to be one or is not
+// text.
 std::string ReadKeyFile(const std::wstring& path) {
     std::string text;
     FILE* f = nullptr;
@@ -45,7 +46,10 @@ std::string ReadKeyFile(const std::wstring& path) {
     while (text.size() <= kMaxSecretBytes && (n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
     fclose(f);
     SecureZeroMemory(buf, sizeof(buf));
-    if (text.size() > kMaxSecretBytes) SecureWipe(&text);
+    const bool isText = !text.empty() && text.size() <= kMaxSecretBytes && text.find('\0') == std::string::npos &&
+                        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
+                                            nullptr, 0) > 0;
+    if (!isText) SecureWipe(&text);
     return text;
 }
 

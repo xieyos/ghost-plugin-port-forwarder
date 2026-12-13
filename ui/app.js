@@ -423,6 +423,7 @@
     ["rules", "tunnels"].forEach(function (n) {
       var on = n === name;
       $("tab-" + n).setAttribute("aria-selected", on ? "true" : "false");
+      $("tab-" + n).tabIndex = on ? 0 : -1;
       $("view-" + n).hidden = !on;
     });
     $("addBtn").hidden = name !== "rules";
@@ -839,7 +840,7 @@
         stopped = true;
         document.body.classList.add("stopped");
         b.hidden = true;
-        $("addBtn").disabled = true;
+        ["addBtn", "addSsh", "addFrp"].forEach(function (id) { $(id).disabled = true; });
         closeEditor();
         if (tunnels) tunnels.close();
         showOnly("stopped", false);
@@ -855,6 +856,11 @@
     applyStaticStrings();
     $("tab-rules").addEventListener("click", function () { showTab("rules"); });
     $("tab-tunnels").addEventListener("click", function () { showTab("tunnels"); });
+    document.querySelector(".tabs").addEventListener("keydown", function (ev) {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      showTab(tab === "rules" ? "tunnels" : "rules");
+      $("tab-" + tab).focus();
+    });
     $("addBtn").addEventListener("click", function () { openEditor(null); });
     $("cancelBtn").addEventListener("click", closeEditor);
     $("quitBtn").addEventListener("click", onQuit);

@@ -154,10 +154,16 @@ try {
         Click (Say '添加转发' 'Add forward')
         Fill 'office', '127.0.0.1', "$($server.port)", 'me', $password, '18080', 'intranet.example', '80'
         Shot '2-ssh-form'
+        $sinceSave = [Diagnostics.Stopwatch]::StartNew()
         Click (Say '保存' 'Save')
         Check (Shows $server.fingerprint) "the server's fingerprint is shown, also to a screen reader"
-        Click (Say '指纹一致，确认' 'They match, confirm')
-        Check (-not (Shows (Say '已连接' 'Connected') 0.6)) 'a click in the first second does not answer'
+        # The question is younger than the save. Reading the window can take longer than its first
+        # second; then there is nothing to say about a click in it.
+        if ($sinceSave.ElapsedMilliseconds -lt 600) {
+            Click (Say '指纹一致，确认' 'They match, confirm')
+            Start-Sleep -Milliseconds 700
+            Check (-not (Test-Path (Join-Path $data 'known_hosts.json'))) 'a click in the first second does not answer'
+        } else { "   (too slow to try a click in the first second: $($sinceSave.ElapsedMilliseconds) ms)" | Out-Host }
         Shot '3-question'
         Start-Sleep -Milliseconds 1200
         Click (Say '指纹一致，确认' 'They match, confirm')

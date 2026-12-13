@@ -79,7 +79,11 @@ class Child:
 class SshServer(Child):
     def __init__(self, exe, password):
         super().__init__([exe, "--password", password])
-        self.info = json.loads(self.line(lambda s: s.startswith('{"port"')))
+        try:
+            self.info = json.loads(self.line(lambda s: s.startswith('{"port"')))
+        except BaseException:
+            self.stop()
+            raise
 
 
 # In the page: t(...) finds a tunnel's card by its name, posts records every write.
@@ -128,14 +132,23 @@ class Rig:
 
     def __enter__(self):
         self.dir = tempfile.mkdtemp(prefix="pf_page_data_")
+        self.plugin = None
+        try:
+            self.start()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def start(self):
         self.plugin = Child([self.args.exe, "--no-browser", "--data-dir", self.dir])
         self.url = self.plugin.line(lambda s: "Management page: " in s).split("Management page: ", 1)[1]
         self.load()
-        return self
 
     def __exit__(self, *_):
+        if self.plugin:
+            self.plugin.stop()
         self.page.open("about:blank")
-        self.plugin.stop()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def load(self):
@@ -224,13 +237,13 @@ def ssh_from_form_to_connected(rig, args):
         rig.saved("sshEditor")
         rig.wait_text("office", "The server's fingerprint needs your confirmation")
         rig.wait_text("office", server.info["fingerprint"])
-        check(rig.js("T.card('office').querySelector('.t-hostkey button').disabled")
-              or rig.js("!!T.card('office').querySelector('.t-hostkey button')"), "the question has a button")
         rig.js("window.asked = T.card('office').querySelector('.t-hostkey button')")
         time.sleep(4.5)  # two polls
         check(rig.js("window.asked.isConnected && !window.asked.disabled"), "a poll leaves the question's button alone")
-        rig.press("office", "They match, confirm")
+        # A double click is one answer: the second would be refused, and the page would say so.
+        rig.js("(window.asked.click(), window.asked.click())")
         rig.wait_text("office", "Connected")
+        check_eq(rig.js("T.posts.filter(p => p.url.endsWith('/hostkey/confirm')).length"), 1, "confirmations sent")
         rig.wait("T.card('office').querySelectorAll('.t-items .st-listening').length === 2", "both forwards listen")
         check(rig.js("!T.card('office').querySelector('.t-hostkey button')"), "the question is gone")
 
@@ -329,9 +342,7 @@ def another_fingerprint(rig, args):
         text = known.read_text("utf-8")
         check(first.info["fingerprint"] in text, "the confirmed fingerprint is saved")
         known.write_text(text.replace(first.info["fingerprint"], second.info["fingerprint"]), "utf-8")
-        rig.plugin = Child([rig.args.exe, "--no-browser", "--data-dir", rig.dir])
-        rig.url = rig.plugin.line(lambda s: "Management page: " in s).split("Management page: ", 1)[1]
-        rig.load()
+        rig.start()
         rig.wait_text("moved", "The server's fingerprint is not the saved one")
         rig.wait_text("moved", first.info["fingerprint"])
         check_eq(rig.js("[...T.card('moved').querySelectorAll('.t-hostkey button')].map(b => b.textContent)"),
@@ -433,6 +444,21 @@ def names_are_text_and_deleting_asks(rig, _args):
              "the other editor")
 
 
+def stopping_stops_the_tab(rig, _args):
+    rig.js("T.q('#tab-tunnels').focus()")
+    for key, tab in (("ArrowLeft", "tab-rules"), ("ArrowRight", "tab-tunnels")):
+        rig.js(f"document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', bubbles: true }}))")
+        check_eq(rig.js("[document.activeElement.id, document.querySelector('[role=tab][tabindex=\"0\"]').id]"), [tab, tab],
+                 f"the tab after {key}")
+    rig.api("api/frp", {"name": "one", "enabled": False, "frpcPath": FRPC, "server": {"host": "h.example"}})
+    rig.wait("T.card('one')", "the tunnel is shown")
+    rig.js("(T.q('#quitBtn').click(), T.q('#quitBtn').click())")
+    rig.wait("document.body.classList.contains('stopped')", "stopped")
+    check_eq(rig.js("[T.q('#addBtn'), T.q('#addSsh'), T.q('#addFrp')].map(b => b.disabled)"), [True, True, True],
+             "nothing can be added to a stopped plugin")
+    check_eq(rig.js("getComputedStyle(T.card('one').querySelector('button')).visibility"), "hidden", "a card's buttons")
+
+
 def pictures(rig, args):
     out = pathlib.Path(args.shots)
     out.mkdir(parents=True, exist_ok=True)
@@ -477,7 +503,7 @@ def main():
         print("Microsoft Edge was not found")
         return 1 if args.require else 77
     rows = [pictures] if args.shots else [ssh_from_form_to_connected, ssh_key_login, another_fingerprint, frp_forms,
-                                          names_are_text_and_deleting_asks]
+                                          names_are_text_and_deleting_asks, stopping_stops_the_tab]
     with page_driver.Page(edge, args.lang) as page:
         for row in rows:
             print(f"== {row.__name__.replace('_', ' ')}", flush=True)

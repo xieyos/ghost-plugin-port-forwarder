@@ -191,6 +191,16 @@
     return card;
   }
 
+  // A button that sends one write and takes no second click until it is answered: the second
+  // would be refused ("nothing to confirm"), and the page would show that as a failure.
+  function action(text, cls, path, body) {
+    var b = app.button(text, cls, function () {
+      b.disabled = true;
+      app.write(path, body || {}).then(function () { b.disabled = false; });
+    });
+    return b;
+  }
+
   function buildHead(node, kind, v) {
     var name = el("strong", "t-name", v.name);
     node.appendChild(name);
@@ -199,10 +209,9 @@
     var path = "api/" + kind + "/" + v.id;
     if (v.asking) {
       node.appendChild(el("span", "muted", t("delete_tunnel_confirm")));
-      node.appendChild(app.button(t("yes"), "small danger", function () {
-        delete pendingDelete[v.id];
-        app.write(path + "/delete", {});
-      }));
+      var yes = action(t("yes"), "small danger", path + "/delete");
+      yes.addEventListener("click", function () { delete pendingDelete[v.id]; });
+      node.appendChild(yes);
       node.appendChild(app.button(t("no"), "small", function () {
         delete pendingDelete[v.id];
         render();
@@ -227,14 +236,13 @@
   function buildHostKey(node, v) {
     if (!v.ask) return;
     var box = el("div", v.ask === "new" ? "warn" : "error");
+    box.setAttribute("role", "alert");  // it appears on its own: a screen reader is told
     box.appendChild(el("p", "", t(v.ask === "new" ? "hk_new" : "hk_changed", { s: v.server })));
     box.appendChild(el("code", "fingerprint", v.fingerprint));
     var path = "api/ssh/" + v.id + "/hostkey/";
     var b = v.ask === "new"
-      ? app.button(t("hk_confirm"), "primary", function () {
-          app.write(path + "confirm", { fingerprint: v.fingerprint });
-        })
-      : app.button(t("hk_forget"), "danger", function () { app.write(path + "forget", {}); });
+      ? action(t("hk_confirm"), "primary", path + "confirm", { fingerprint: v.fingerprint })
+      : action(t("hk_forget"), "danger", path + "forget");
     // Not at once: a click meant for what stood here before must not answer a question that has
     // only just appeared, or a fingerprint that has just changed.
     b.disabled = true;
