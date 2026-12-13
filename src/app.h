@@ -5,7 +5,7 @@
 //
 // Routes, all under the UI server's /<prefix>/ (ui_server.h has the transport checks):
 //
-//   GET  ""                      index.html     GET app.js, app.css: the page
+//   GET  ""                      index.html     GET app.js, tunnels.js, app.css: the page
 //   GET  api/state               rules with status and counters, mode, store state; "ssh" and
 //                                "frp" (the tunnels), "egressPermitted"
 //   GET  api/nodes[?refresh=1]   Ghost's upstream nodes (standalone: none, code needs_ghost)

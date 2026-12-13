@@ -202,6 +202,9 @@ pf_add_test(test_gui_view unit
   SOURCES test_gui_view.cpp
   ARGS "${PROJECT_SOURCE_DIR}/ui")
 
+pf_add_test(test_gui_tunnels unit
+  SOURCES test_gui_tunnels.cpp)
+
 # The real exe hosted by a fake Ghost and then standalone, driven through its page API: three
 # kinds of rule end to end, fail-closed, restart, and what log.write carries.
 pf_add_test(test_end_to_end integration
@@ -221,7 +224,7 @@ pf_add_test(test_imports unit
   DEPENDS port-forwarder)
 
 # ---- Checks written in Python (standard library only) ----------------------------------
-# Python is optional on a developer machine: without it these two are reported Skipped (exit
+# Python is optional on a developer machine: without it these are reported Skipped (exit
 # 77), never passed. CI sets PF_REQUIRE_PACK_TEST=ON, which turns a missing Python or SDK
 # into a failure -- a check that can silently skip is no check in CI.
 option(PF_REQUIRE_PACK_TEST "Fail (rather than skip) when Python or the plugin SDK is missing" OFF)
@@ -263,6 +266,30 @@ if(PF_REQUIRE_PACK_TEST)
   list(APPEND PF_PACK_ARGS --require)
 endif()
 pf_add_py_test(test_pack functional ${PF_PACK_ARGS})
+
+# The Tunnels tab of the page in headless Microsoft Edge, against the real exe. Skipped without
+# Edge, which CI's image has.
+set(PF_PAGE_ARGS
+  "${CMAKE_CURRENT_SOURCE_DIR}/test_page.py"
+  --exe "$<TARGET_FILE:port-forwarder>"
+  --ssh-server "$<TARGET_FILE:pf_ssh_testserver>")
+if(PF_REQUIRE_PACK_TEST)
+  list(APPEND PF_PAGE_ARGS --require)
+endif()
+pf_add_py_test(test_page integration ${PF_PAGE_ARGS})
+if(TEST test_page)
+  set_tests_properties(test_page PROPERTIES TIMEOUT 300)
+endif()
+
+# The same tab of the standalone window, through UI Automation. Needs PowerShell 7 and a desktop
+# at least 1300 pixels high; skipped otherwise (the script says why), as on CI's runners.
+find_program(PF_PWSH pwsh)
+if(PF_PWSH)
+  add_test(NAME test_window COMMAND "${PF_PWSH}" -NoProfile -ExecutionPolicy Bypass
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/test_window.ps1"
+    -Exe "$<TARGET_FILE:port-forwarder>" -SshServer "$<TARGET_FILE:pf_ssh_testserver>")
+  set_tests_properties(test_window PROPERTIES LABELS integration TIMEOUT 180 SKIP_RETURN_CODE 77)
+endif()
 
 # The workflows parse as YAML (no plain scalar with ": "), actions are pinned, SDK refs agree.
 pf_add_py_test(test_workflows unit

@@ -1,8 +1,8 @@
 // Unit: what the standalone window shows and sends (gui_view.h), without a window.
 //
-//   * The window can name every code the page can: each key of app.js's CODES table has its
-//     own text in GuiCodeText (test_ui_source keeps that table level with the plugin's code
-//     namespaces), in both languages. "bad_host" is the rule's error.
+//   * The window names every code the way the page does: each entry of app.js's CODES table
+//     is in GuiCodeText, word for word in both languages, and the other way round
+//     (test_ui_source keeps that table level with the plugin's code namespaces).
 //   * api/state becomes rows and banners: routes (an IPv6 remote in brackets), egress,
 //     statuses and their kind, TCP and UDP counters, the last error with its count; the
 //     standalone banner, the damaged-rules-file banners. Mistyped fields read as empty.
@@ -18,7 +18,6 @@
 
 #include <cstdio>
 #include <regex>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -40,9 +39,24 @@ std::string ReadAll(const std::wstring& path) {
     return text;
 }
 
-// The keys of `var CODES = { ... };` in app.js.
-std::vector<std::string> PageCodes(const std::string& js) {
-    std::vector<std::string> out;
+struct PageCode {
+    std::string code, zh, en;
+};
+
+// The string literal that starts at js[at] == '"', its escapes undone. *at is left after it.
+std::string JsString(const std::string& js, size_t* at) {
+    std::string out;
+    for (++*at; *at < js.size() && js[*at] != '"'; ++*at) {
+        if (js[*at] == '\\') ++*at;  // only \" and \\ are used in the table
+        out += js[*at];
+    }
+    ++*at;
+    return out;
+}
+
+// The entries of `var CODES = { ... };` in app.js: `code: ["zh", "en"]`, over any lines.
+std::vector<PageCode> PageCodes(const std::string& js) {
+    std::vector<PageCode> out;
     const size_t b = js.find("var CODES = {");
     if (b == std::string::npos) return out;
     const size_t e = js.find("\n  };", b);
@@ -50,21 +64,27 @@ std::vector<std::string> PageCodes(const std::string& js) {
     const std::string body = js.substr(b, e - b);
     const std::regex key(R"re(\n\s+"?([a-z_]+)"?: \[)re");
     for (auto it = std::sregex_iterator(body.begin(), body.end(), key); it != std::sregex_iterator(); ++it) {
-        out.push_back((*it)[1].str());
+        PageCode c;
+        c.code = (*it)[1].str();
+        size_t at = body.find('"', static_cast<size_t>(it->position() + it->length()));
+        if (at == std::string::npos) break;
+        c.zh = JsString(body, &at);
+        at = body.find('"', at);
+        if (at == std::string::npos) break;
+        c.en = JsString(body, &at);
+        out.push_back(c);
     }
     return out;
 }
 
 void CodesMatchThePage() {
-    const std::vector<std::string> page = PageCodes(ReadAll(g_ui + L"\\app.js"));
-    CHECK_MSG(page.size() > 50, "app.js's CODES table was read");
-    const std::vector<std::string> known = pf::GuiKnownCodes();
-    const std::set<std::string> knownSet(known.begin(), known.end());
-    for (const std::string& code : page) {
-        CHECK_MSG(knownSet.count(code) == 1, ("the window has no text for " + code).c_str());
-        CHECK_MSG(pf::GuiCodeText(code, GuiLang::Zh) != code, ("no Chinese text for " + code).c_str());
-        CHECK_MSG(pf::GuiCodeText(code, GuiLang::En) != code, ("no English text for " + code).c_str());
+    const std::vector<PageCode> page = PageCodes(ReadAll(g_ui + L"\\app.js"));
+    CHECK_MSG(page.size() > 110, "app.js's CODES table was read");
+    for (const PageCode& c : page) {
+        CHECK_MSG(!c.zh.empty() && pf::GuiCodeText(c.code, GuiLang::Zh) == c.zh, ("Chinese text of " + c.code).c_str());
+        CHECK_MSG(!c.en.empty() && pf::GuiCodeText(c.code, GuiLang::En) == c.en, ("English text of " + c.code).c_str());
     }
+    CHECK_EQ(pf::GuiKnownCodes().size(), page.size());
     CHECK(pf::GuiCodeText("bad_host", GuiLang::En).find("remote host") != std::string::npos);
     CHECK(pf::GuiCodeText("listening", GuiLang::Zh) == "监听中");
     CHECK_MSG(pf::GuiCodeText("WSA error 10048", GuiLang::En) == "WSA error 10048", "an unknown code shows as is");

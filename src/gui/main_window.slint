@@ -1,12 +1,16 @@
-// The standalone window: the same rules, statuses and editor as the management page
-// (ui/index.html), for running without Ghost. It judges nothing: gui.cpp sends every change
+// The standalone window: the same rules, tunnels, statuses and editors as the management page
+// (ui/index.html), for running without Ghost. The tunnels are in tunnels.slint. It judges nothing: gui.cpp sends every change
 // to App::Handle -- the page's API -- and shows what comes back.
 //
 // Licence: Slint is used under the Slint Royalty-free Desktop, Mobile, and Web Applications
 // License 2.0, whose attribution condition is the AboutSlint widget in an "About" dialog
 // reachable from the top-level menu: Help > About. Do not remove it.
 
-import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, LineEdit, ListView, Palette, TabWidget } from "std-widgets.slint";
+import { Badge, Card, Field, Muted, Theme, Tr } from "common.slint";
+import { TunnelEditor, TunnelUi, TunnelsView } from "tunnels.slint";
+
+export { Tr, TunnelUi }
 
 export struct RuleRow {
     id: string,
@@ -29,52 +33,6 @@ export struct RuleRow {
 export struct Banner {
     text: string,
     error: bool,
-}
-
-// The window's own words; the plugin's codes arrive already in words (gui_view.cpp).
-export global Tr {
-    in property <bool> zh;
-    public pure function t(zh-text: string, en-text: string) -> string {
-        return zh ? zh-text : en-text;
-    }
-}
-
-global Theme {
-    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
-    out property <color> muted: dark ? #98a2b3 : #667085;
-    out property <color> ok: dark ? #4cc38a : #18794e;
-    out property <color> error: dark ? #ff8a7f : #c4291c;
-    out property <color> error-bg: dark ? #3a1d1b : #fde8e6;
-    out property <color> warn-fg: dark ? #f5d58a : #6b4a00;
-    out property <color> warn-bg: dark ? #3a2f12 : #fff4d6;
-    out property <color> info-bg: dark ? #1d2a3d : #e8f0fd;
-    out property <color> card: dark ? #1d2128 : #ffffff;
-    out property <color> line: dark ? #333944 : #d9dde5;
-    out property <color> scrim: dark ? #000000b0 : #00000060;
-}
-
-component Muted inherits Text {
-    color: Theme.muted;
-    font-size: 12px;
-}
-
-component Badge inherits Rectangle {
-    in property <string> text;
-    border-radius: 4px;
-    border-width: 1px;
-    border-color: Theme.line;
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
-        padding-top: 1px;
-        padding-bottom: 1px;
-        Text {
-            text: root.text;
-            font-size: 11px;
-            color: Theme.muted;
-            vertical-alignment: center;
-        }
-    }
 }
 
 component RuleCard inherits Rectangle {
@@ -115,11 +73,11 @@ component RuleCard inherits Rectangle {
                     height: 8px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 4px;
-                    background: root.rule.status-kind == 0 ? Theme.ok : root.rule.status-kind == 1 ? Theme.muted : Theme.error;
+                    background: Theme.status(root.rule.status-kind);
                 }
                 Text {
                     text: root.rule.status;
-                    color: root.rule.status-kind == 0 ? Theme.ok : root.rule.status-kind == 1 ? Theme.muted : Theme.error;
+                    color: Theme.status(root.rule.status-kind);
                     font-size: 13px;
                 }
             }
@@ -186,27 +144,6 @@ component RuleCard inherits Rectangle {
     }
 }
 
-// A label over its field.
-component Field inherits VerticalLayout {
-    in property <string> label;
-    spacing: 4px;
-    Text {
-        text: root.label;
-        font-size: 12px;
-        color: Theme.muted;
-    }
-    @children
-}
-
-component Card inherits Rectangle {
-    background: Palette.background;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: Theme.line;
-    drop-shadow-blur: 24px;
-    drop-shadow-color: #00000040;
-}
-
 export component MainWindow inherits Window {
     title: Tr.t("端口转发", "Port Forwarder");
     icon: @image-url("../../icon.png");
@@ -259,6 +196,14 @@ export component MainWindow inherits Window {
                 title: Tr.t("新增规则", "Add rule");
                 activated => { root.add-rule(); }
             }
+            MenuItem {
+                title: Tr.t("新增 SSH 隧道", "Add SSH tunnel");
+                activated => { TunnelUi.add(true); }
+            }
+            MenuItem {
+                title: Tr.t("新增 FRP 隧道", "Add FRP tunnel");
+                activated => { TunnelUi.add(false); }
+            }
             MenuSeparator { }
             MenuItem {
                 title: Tr.t("退出（停止所有转发）", "Exit (stops all forwarding)");
@@ -292,12 +237,6 @@ export component MainWindow inherits Window {
                 height: self.preferred-height;
             }
             Rectangle { horizontal-stretch: 1; }
-            Button {
-                text: Tr.t("新增规则", "Add rule");
-                primary: true;
-                enabled: !root.loading && !root.busy;
-                clicked => { root.add-rule(); }
-            }
         }
 
         if root.loading: Muted {
@@ -318,24 +257,53 @@ export component MainWindow inherits Window {
             }
         }
 
-        if !root.loading && root.rules.length == 0: Muted {
-            text: Tr.t("还没有规则。点“新增规则”添加第一条。", "No rules yet. Use “Add rule” to make the first one.");
-            font-size: 13px;
-        }
-
-        ListView {
+        TabWidget {
             vertical-stretch: 1;
-            for row in root.rules: VerticalLayout {
-                padding-bottom: 8px;
-                RuleCard {
-                    rule: row;
-                    busy: root.busy;
-                    confirming: root.pending-delete == row.id;
-                    edit => { root.pending-delete = ""; root.edit-rule(row.id); }
-                    toggle => { root.pending-delete = ""; root.toggle-rule(row.id); }
-                    ask-delete => { root.pending-delete = row.id; }
-                    confirm-delete => { root.pending-delete = ""; root.delete-rule(row.id); }
-                    cancel-delete => { root.pending-delete = ""; }
+            Tab {
+                title: Tr.t("规则", "Rules");
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: Tr.t("新增规则", "Add rule");
+                            primary: true;
+                            enabled: !root.loading && !root.busy;
+                            clicked => { root.add-rule(); }
+                        }
+                    }
+                    if !root.loading && root.rules.length == 0: Muted {
+                        text: Tr.t("还没有规则。点“新增规则”添加第一条。", "No rules yet. Use “Add rule” to make the first one.");
+                        font-size: 13px;
+                    }
+
+                    ListView {
+                        vertical-stretch: 1;
+                        for row in root.rules: VerticalLayout {
+                            padding-bottom: 8px;
+                            RuleCard {
+                                rule: row;
+                                busy: root.busy;
+                                confirming: root.pending-delete == row.id;
+                                edit => { root.pending-delete = ""; root.edit-rule(row.id); }
+                                toggle => { root.pending-delete = ""; root.toggle-rule(row.id); }
+                                ask-delete => { root.pending-delete = row.id; }
+                                confirm-delete => { root.pending-delete = ""; root.delete-rule(row.id); }
+                                cancel-delete => { root.pending-delete = ""; }
+                            }
+                        }
+                    }
+                }
+            }
+            Tab {
+                title: Tr.t("隧道", "Tunnels");
+                VerticalLayout {
+                    padding: 12px;
+                    TunnelsView {
+                        loading: root.loading;
+                        busy: root.busy;
+                    }
                 }
             }
         }
@@ -507,6 +475,8 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    if TunnelUi.editor != 0: TunnelEditor { busy: root.busy; }
 
     // ---- About (Help > About) -----------------------------------------------------------
     if root.about-open: Rectangle {

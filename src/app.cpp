@@ -205,7 +205,7 @@ UiResponse App::Handle(const UiRequest& req) {
     const bool get = req.method == "GET";
     const bool post = req.method == "POST";
 
-    if (p.empty() || p == "app.js" || p == "app.css") {
+    if (p.empty() || p == "app.js" || p == "tunnels.js" || p == "app.css") {
         if (!get) return Err(405, ui_err::kMethodNotAllowed);
         return Asset(p.empty() ? std::string("index.html") : p);
     }

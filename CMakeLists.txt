@@ -140,11 +140,11 @@ set(PF_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 configure_file(src/build_info.h.in "${PF_GEN_DIR}/build_info.h" @ONLY)
 configure_file(src/version.rc.in "${PF_GEN_DIR}/version.rc" @ONLY)
 
-# The management page: three files compiled into the exe as RCDATA (ui_assets.cpp). The
+# The management page: its files compiled into the exe as RCDATA (ui_assets.cpp). The
 # resource script is generated so that it can name them by absolute path; OBJECT_DEPENDS
 # makes an edited page rebuild the resources.
 set(PF_UI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ui")
-set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/app.css")
+set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/tunnels.js" "${PF_UI_DIR}/app.css")
 configure_file(src/resources.rc.in "${PF_GEN_DIR}/resources.rc" @ONLY)
 set_source_files_properties("${PF_GEN_DIR}/resources.rc" PROPERTIES OBJECT_DEPENDS "${PF_UI_FILES}")
 
@@ -166,6 +166,7 @@ add_library(pf_core STATIC
   src/applog.cpp
   src/dialer.cpp
   src/engine.cpp
+  src/file_dialog.cpp
   src/forward_tcp.cpp
   src/forward_udp.cpp
   src/frp_api.cpp
@@ -175,6 +176,7 @@ add_library(pf_core STATIC
   src/frpc_config.cpp
   src/frpc_process.cpp
   src/ghost_api.cpp
+  src/gui_tunnels.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
   src/host_key_store.cpp
@@ -206,12 +208,12 @@ target_link_libraries(pf_core PUBLIC bcrypt crypt32 iphlpapi ole32 shell32 winht
 pf_strict(pf_core)
 
 # ---- pf_gui: the standalone window, the one part built against Slint (C++20) -----------
-# gui.cpp is held to /W4 /WX; the Slint compiler's own .cpp next to it is not, and Slint's
+# The .cpp files here are held to /W4 /WX; the Slint compiler's own .cpp next to it is not, and Slint's
 # headers and the generated one are included with angle brackets as external headers.
-add_library(pf_gui STATIC src/gui.cpp)
+add_library(pf_gui STATIC src/gui.cpp src/gui_tunnel_page.cpp)
 target_link_libraries(pf_gui PRIVATE pf_core Slint::Slint)
 slint_target_sources(pf_gui src/gui/main_window.slint)
-set_source_files_properties(src/gui.cpp PROPERTIES COMPILE_OPTIONS "/W4;/WX")
+set_source_files_properties(src/gui.cpp src/gui_tunnel_page.cpp PROPERTIES COMPILE_OPTIONS "/W4;/WX")
 # Images (the icon, AboutSlint's logo) go into the exe, never as a path on the build machine.
 set_property(TARGET pf_gui PROPERTY SLINT_EMBED_RESOURCES embed-files)
 target_compile_options(pf_gui PRIVATE /external:anglebrackets /external:W0)
