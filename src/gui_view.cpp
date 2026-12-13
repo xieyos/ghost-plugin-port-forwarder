@@ -1,5 +1,7 @@
 #include "gui_view.h"
 
+#include "gui_json.h"
+
 #include <cstdio>
 #include <ctime>
 #include <map>
@@ -7,11 +9,9 @@
 
 namespace pf {
 
+using namespace gui_json;
+
 namespace {
-
-using Pair = std::pair<const char*, const char*>;  // zh, en
-
-const char* Pick(const Pair& p, GuiLang lang) { return lang == GuiLang::Zh ? p.first : p.second; }
 
 // app.js's CODES, key for key and word for word (test_gui_view compares the two).
 const std::map<std::string, Pair>& Codes() {
@@ -183,49 +183,6 @@ const std::map<std::string, Pair>& Codes() {
     return codes;
 }
 
-// "{a}" -> value, for every pair.
-std::string Fill(std::string s, const std::vector<std::pair<const char*, std::string>>& vars) {
-    for (const auto& v : vars) {
-        const std::string key = std::string("{") + v.first + "}";
-        size_t at = 0;
-        while ((at = s.find(key, at)) != std::string::npos) {
-            s.replace(at, key.size(), v.second);
-            at += v.second.size();
-        }
-    }
-    return s;
-}
-
-std::string Str(const json& obj, const char* key) {
-    std::string s;
-    JsonGetString(obj, key, &s);
-    return s;
-}
-
-bool Bool(const json& obj, const char* key) {
-    if (!obj.is_object()) return false;
-    auto it = obj.find(key);
-    return it != obj.end() && it->is_boolean() && it->get<bool>();
-}
-
-uint64_t U64(const json& obj, const char* key) {
-    long long v = 0;
-    return JsonGetInt64(obj, key, &v) && v > 0 ? static_cast<uint64_t>(v) : 0;
-}
-
-const json& Obj(const json& obj, const char* key) {
-    static const json empty = json::object();
-    if (!obj.is_object()) return empty;
-    auto it = obj.find(key);
-    return it != obj.end() && it->is_object() ? *it : empty;
-}
-
-// A port or a limit as the page shows it: the integer, or "" when absent.
-std::string IntText(const json& obj, const char* key) {
-    long long v = 0;
-    return JsonGetInt64(obj, key, &v) ? std::to_string(v) : std::string();
-}
-
 std::string LocalTime(uint64_t unixMs) {
     const std::time_t t = static_cast<std::time_t>(unixMs / 1000);
     std::tm tm{};
@@ -239,35 +196,10 @@ std::string LocalTime(uint64_t unixMs) {
     return buf;
 }
 
-std::string EgressText(const json& egress, GuiLang lang) {
-    const std::string kind = Str(egress, "kind");
-    if (kind == "active") return Pick({"Ghost 激活节点", "Ghost active node"}, lang);
-    if (kind == "node") return Pick({"节点：", "Node: "}, lang) + Str(egress, "nodeId");
-    return Pick({"直连", "Direct"}, lang);
-}
-
 int StatusKind(const std::string& status) {
     if (status == "listening") return 0;
     if (status == "disabled" || status == "stopped") return 1;
     return 2;
-}
-
-std::string Trim(const std::string& s) {
-    const char* ws = " \t\r\n";
-    const size_t b = s.find_first_not_of(ws);
-    if (b == std::string::npos) return std::string();
-    const size_t e = s.find_last_not_of(ws);
-    return s.substr(b, e - b + 1);
-}
-
-// The page's num(): an integer when the field holds one, else the field's text.
-json NumberField(const std::string& raw) {
-    const std::string t = Trim(raw);
-    if (t.empty() || t.size() > 18) return json(t);
-    for (char c : t) {
-        if (c < '0' || c > '9') return json(t);
-    }
-    return json(std::stoll(t));  // at most 18 digits: always fits
 }
 
 }  // namespace
@@ -348,11 +280,8 @@ GuiView BuildGuiView(const json& state, GuiLang lang) {
         row.proto = proto == "udp" ? "UDP" : proto == "tcp" ? "TCP" : proto;
         const json& listen = Obj(r, "listen");
         const json& remote = Obj(r, "remote");
-        std::string host = Str(remote, "host");
-        // An IPv6 literal is written in brackets before its port, so that "::1:80" is not
-        // read as one address.
-        if (host.find(':') != std::string::npos) host = "[" + host + "]";
-        row.route = Str(listen, "addr") + ":" + IntText(listen, "port") + "  →  " + host + ":" + IntText(remote, "port");
+        row.route = Str(listen, "addr") + ":" + IntText(listen, "port") + "  →  " +
+                    HostPort(Str(remote, "host"), IntText(remote, "port"));
         row.egress = EgressText(Obj(r, "egress"), lang);
         const std::string status = Str(r, "status");
         row.status = GuiCodeText(status, lang);
@@ -445,38 +374,25 @@ GuiForm GuiFormFromRule(const json* rule) {
     f.listenPort = IntText(listen, "port");
     f.remoteHost = Str(remote, "host");
     f.remotePort = IntText(remote, "port");
-    const json& egress = Obj(r, "egress");
-    const std::string kind = Str(egress, "kind");
-    f.egress = kind == "active" ? "active" : kind == "node" ? "node:" + Str(egress, "nodeId") : "direct";
+    f.egress = EgressValue(Obj(r, "egress"));
     const json& limits = Obj(r, "limits");
     f.maxConnections = IntText(limits, "maxConnections");
     if (f.maxConnections.empty()) f.maxConnections = "128";
     f.udpIdleSec = IntText(limits, "udpIdleSec");
     if (f.udpIdleSec.empty()) f.udpIdleSec = "60";
-    // "enabled" absent means enabled (the page's r.enabled !== false).
-    auto en = r.find("enabled");
-    f.enabled = en == r.end() || !en->is_boolean() || en->get<bool>();
+    f.enabled = Bool(r, "enabled", true);  // absent means enabled (the page's r.enabled !== false)
     f.lanAck = Bool(r, "lanAck");
     return f;
 }
 
 json GuiFormToRule(const GuiForm& form) {
-    json egress = json::object();
-    if (form.egress == "active") {
-        egress["kind"] = "active";
-    } else if (form.egress.compare(0, 5, "node:") == 0) {
-        egress["kind"] = "node";
-        egress["nodeId"] = form.egress.substr(5);
-    } else {
-        egress["kind"] = "direct";
-    }
     json j = json::object();
     j["name"] = form.name;
     j["enabled"] = form.enabled;
     j["proto"] = form.udp ? "udp" : "tcp";
     j["listen"] = json{{"addr", form.listenAddr}, {"port", NumberField(form.listenPort)}};
     j["remote"] = json{{"host", Trim(form.remoteHost)}, {"port", NumberField(form.remotePort)}};
-    j["egress"] = std::move(egress);
+    j["egress"] = EgressOf(form.egress);
     j["limits"] = json{{"maxConnections", NumberField(form.maxConnections)}, {"udpIdleSec", NumberField(form.udpIdleSec)}};
     j["lanAck"] = form.listenAddr != "127.0.0.1" && form.lanAck;
     return j;

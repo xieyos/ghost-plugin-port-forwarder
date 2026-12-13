@@ -202,6 +202,9 @@ pf_add_test(test_gui_view unit
   SOURCES test_gui_view.cpp
   ARGS "${PROJECT_SOURCE_DIR}/ui")
 
+pf_add_test(test_gui_tunnels unit
+  SOURCES test_gui_tunnels.cpp)
+
 # The real exe hosted by a fake Ghost and then standalone, driven through its page API: three
 # kinds of rule end to end, fail-closed, restart, and what log.write carries.
 pf_add_test(test_end_to_end integration

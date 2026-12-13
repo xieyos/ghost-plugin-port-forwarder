@@ -175,6 +175,7 @@ add_library(pf_core STATIC
   src/frpc_config.cpp
   src/frpc_process.cpp
   src/ghost_api.cpp
+  src/gui_tunnels.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
   src/host_key_store.cpp
