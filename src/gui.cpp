@@ -1,17 +1,9 @@
 #include "gui.h"
 
+#include "gui_slint.h"
+#include "gui_tunnel_page.h"
 #include "gui_view.h"
 #include "json_util.h"
-
-// The generated header and Slint's own are not held to this project's /W4 /WX: included
-// with angle brackets, they are external headers (/external:anglebrackets /external:W0).
-#ifdef _MSC_VER
-#pragma warning(push, 0)
-#endif
-#include <main_window.h>
-#ifdef _MSC_VER
-#pragma warning(pop)
-#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -24,6 +16,8 @@
 #include <vector>
 
 namespace pf {
+
+using namespace gui_slint;
 
 namespace {
 
@@ -95,21 +89,6 @@ private:
     std::thread thread_;  // last: started once the members above exist
 };
 
-slint::SharedString S(const std::string& s) { return slint::SharedString(std::string_view(s)); }
-std::string U(const slint::SharedString& s) { return std::string(std::string_view(s)); }
-
-// The model holds `next` afterwards; rows that did not change are left alone, so that the
-// list keeps its scroll position and its buttons their hover state across polls.
-template <typename T>
-void SyncModel(const std::shared_ptr<slint::VectorModel<T>>& model, const std::vector<T>& next) {
-    const size_t have = model->row_count();
-    for (size_t i = 0; i < next.size() && i < have; ++i) {
-        if (!(*model->row_data(i) == next[i])) model->set_row_data(i, next[i]);
-    }
-    for (size_t i = have; i < next.size(); ++i) model->push_back(next[i]);
-    for (size_t i = have; i > next.size(); --i) model->erase(i - 1);
-}
-
 // Lives on RunGui's stack; touched only on the UI thread (the worker reaches it through
 // PostToUi, which runs there).
 class Window {
@@ -130,7 +109,18 @@ public:
         win_->set_listen_labels(listenLabels_);
         win_->set_egress_labels(egressLabels_);
 
-        win_->on_add_rule([this] { OpenEditor(nullptr); });
+        tunnels_ = std::make_unique<GuiTunnelPage>(
+            win_, lang_,
+            [this](const std::string& path, const std::string& body, std::function<void(const GuiReply&)> done) {
+                Post(path, body, std::move(done));
+            },
+            [this](const std::string& text, bool error) { Toast(text, error); },
+            [this](const GuiReply& r) { return ErrorText(r); }, PostToUi);
+
+        win_->on_add_rule([this] {
+            tunnels_->Close();
+            OpenEditor(nullptr);
+        });
         win_->on_edit_rule([this](slint::SharedString id) {
             const json* r = FindRule(U(id));
             if (r) OpenEditor(r);
@@ -207,6 +197,7 @@ private:
         const GuiView v = BuildGuiView(state_, lang_);
         std::vector<Banner> banners;
         for (const GuiBanner& b : v.banners) banners.push_back(Banner{S(b.text), b.error});
+        for (const GuiBanner& b : GuiTunnelBanners(state_, lang_)) banners.push_back(Banner{S(b.text), b.error});
         std::vector<RuleRow> rows;
         for (const GuiRuleRow& x : v.rows) {
             RuleRow row;
@@ -229,6 +220,7 @@ private:
         }
         SyncModel(banners_, banners);
         SyncModel(rows_, rows);
+        tunnels_->OnState(state_);
         win_->set_loading(false);
         // A confirmation for a rule that is gone (deleted elsewhere) does not linger.
         const std::string pending = U(win_->get_pending_delete());
@@ -367,6 +359,7 @@ private:
     std::string editingId_;  // "" = a new rule
     std::vector<GuiChoice> listen_;
     std::vector<GuiChoice> egress_;
+    std::unique_ptr<GuiTunnelPage> tunnels_;
     Worker worker_;  // last: destroyed (joined) first
 };
 

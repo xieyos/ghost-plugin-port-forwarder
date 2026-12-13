@@ -128,7 +128,7 @@
     listen_addr_not_local: ["监听地址不是本机的地址", "The listen address is not an address of this computer"],
     bad_listen_port: ["监听端口需在 1–65535 之间", "The listen port must be 1–65535"],
     bad_host: ["远端主机需为 IPv4、IPv6 地址或域名", "The remote host must be an IPv4 or IPv6 address or a host name"],
-    bad_remote_port: ["远端端口需在 1–65535 之间", "The remote port must be 1–65535"],
+    bad_remote_port: ["远端或目标端口需在 1–65535 之间", "The remote or target port must be 1–65535"],
     bad_egress: ["出口设置不对", "Bad egress"],
     bad_node_id: ["节点 ID 不对", "Bad node id"],
     bad_limits: ["最大连接数需在 1–1024，UDP 空闲超时需在 5–3600 秒", "Max connections must be 1–1024 and the UDP idle timeout 5–3600 s"],
