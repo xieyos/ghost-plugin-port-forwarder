@@ -46,18 +46,18 @@ Listening on `0.0.0.0` or a LAN address lets **anyone on the network** reach the
 
 Windows Firewall asks the first time the plugin listens: **allow private networks only**. Every upgrade changes the install path (`plugins\<id>\<version>\`), so the firewall asks again.
 
-### SSH tunnels (configuration only; the page comes later)
+### SSH tunnels
 
-Besides the rules, the plugin can keep SSH connections open and forward ports over them, like `ssh -L` and `ssh -R`:
+Besides the rules, the plugin can keep SSH connections open and forward ports over them, like `ssh -L` and `ssh -R`. They are on the **Tunnels** tab, in the management page and in the standalone window:
 
 - **Local (`-L`)**: this machine listens; each connection is opened by the SSH server to the target, whose name the server resolves. The listener stays bound while the tunnel reconnects; a client that connects meanwhile is closed at once. A local forward and a TCP rule cannot share a listen port.
 - **Remote (`-R`)**: the SSH server listens; each connection is opened by the plugin to a target on this machine or its network. The target must be a **loopback or private IP address**, not a name: anything else would turn the plugin into a proxy from the server's side.
 - The connection to the SSH server takes the same egress as a rule: direct, the active node, or a chosen node -- and through a node it is never retried directly. Hosted, a **direct** tunnel needs Ghost's `ghost.egress` permission; without it the tunnel shows `permission_missing`.
 - A dropped connection is retried after 1, 2, 4 ... up to 60 seconds. A refused login, a missing secret or an unconfirmed host key is not retried until you change that tunnel, save it again, or confirm the key.
-- **Host keys**: the first connection stops at `hostkey_unconfirmed` and shows the server's SHA-256 fingerprint; no credential is sent before you confirm it. If the key later changes, the tunnel stops at `hostkey_mismatch`. A changed key can only be forgotten (and then confirmed again), never ignored.
-- **Credentials** (a password, or a private key with an optional passphrase) are encrypted with Windows DPAPI for the current user, one file each under `secrets\`, and never shown again. `~/.ssh` and ssh-agent are not read.
+- **Host keys**: the first connection stops and shows the server's SHA-256 fingerprint on the tunnel; compare it with the one the server's administrator gives you and confirm it. No credential is sent before that. If the key later changes, the tunnel stops again: the saved fingerprint can only be removed (and the new one then confirmed), never ignored.
+- **Credentials** (a password, or a private key with an optional passphrase) are encrypted with Windows DPAPI for the current user, one file each under `secrets\`, and never shown again: when you edit a tunnel, an empty field keeps the stored one. A private key is pasted or read from a file you choose. `~/.ssh` and ssh-agent are not read.
 
-Tunnels live in `tunnels.json` in the data directory, next to `rules.json` and under the same rules: a damaged file is renamed aside, never repaired (while such a copy is there, the credentials it refers to are kept too). Confirmed host keys are in `known_hosts.json`. There is no page for them yet; the page's API takes them (JSON, under the management page's own address, with its checks):
+Tunnels live in `tunnels.json` in the data directory, next to `rules.json` and under the same rules: a damaged file is renamed aside, never repaired (while such a copy is there, the credentials it refers to are kept too). Confirmed host keys are in `known_hosts.json`. The same through the page's API (JSON, under the management page's own address, with its checks):
 
 | Request | Effect |
 |---|---|
@@ -70,9 +70,9 @@ Tunnels live in `tunnels.json` in the data directory, next to `rules.json` and u
 
 A forward is `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` or `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`.
 
-### FRP tunnels (configuration only; the page comes later)
+### FRP tunnels
 
-The plugin can run [frp](https://github.com/fatedier/frp)'s client for you: one `frpc.exe` per server (frps), started, watched and stopped with the plugin.
+The plugin can run [frp](https://github.com/fatedier/frp)'s client for you: one `frpc.exe` per server (frps), started, watched and stopped with the plugin. They are on the **Tunnels** tab too.
 
 - **You bring `frpc.exe`**, version 0.72.0 or later, and give its full path on a local drive. The plugin does not contain it and never downloads it.
 - **Proxies** open a service of this machine or its network on the server: `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp`. The local target must be a **loopback or private IP address**, as for `-R`.
@@ -99,11 +99,11 @@ A proxy is `{"name", "type", "local": {host, port}}` with `"remotePort"` (`tcp`,
 
 Run `port-forwarder.exe` without Ghost (every [Release](https://github.com/xieyos/ghost-plugin-port-forwarder/releases/latest) carries it: one file, no installer, byte for byte the one inside the plugin package):
 
-- By default it opens a **native window** ([Slint](https://slint.dev/)): the rules with their status and counters; add, edit, enable, disable and delete -- the same as the management page in the plugin center; Help > About. **Closing the window stops all forwarding** (so does File > Exit).
+- By default it opens a **native window** ([Slint](https://slint.dev/)): the rules and tunnels with their status and counters; add, edit, enable, disable and delete -- the same as the management page in the plugin center; Help > About. **Closing the window stops all forwarding** (so does File > Exit).
 - `--web`: no window; the management page opens in the default browser instead (its address is also printed on the console). Ctrl+C or the page's Stop button ends it.
 - `--no-browser`: no window and no browser; only the management page (its address printed on the console), for unattended use. Ctrl+C or the page's Stop button ends it.
-- Direct rules only; via-node rules show `needs_ghost` and do not listen.
-- Data directory `%LOCALAPPDATA%\com.qtvz.xieyos.port-forwarder\` (rules in `rules.json`, log in `port-forwarder.log`, rolled at 1 MB x 2); `--data-dir <dir>` uses another one.
+- Direct rules and tunnels only; those through a node show `needs_ghost` and do not run.
+- Data directory `%LOCALAPPDATA%\com.qtvz.xieyos.port-forwarder\` (rules in `rules.json`, tunnels in `tunnels.json`, log in `port-forwarder.log`, rolled at 1 MB x 2); `--data-dir <dir>` uses another one.
 - One instance per data directory.
 
 ### Security
@@ -122,7 +122,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The result is `build/Release/port-forwarder.exe`. The version has one source: `version` in `manifest.json`. The packing check (`test_pack`) needs Python 3.9+ and a checkout of [ghost-plugin-sdk](https://github.com/liliBestCoder/ghost-plugin-sdk) (by default `../ghost-plugin-sdk` next to this repository, or set `GHOST_PLUGIN_SDK` / `-DPF_GHOST_SDK_DIR=`); without them it shows as Skipped. When the checkout is a git repository, its HEAD must be the `SDK_REF` pinned in `.github/workflows/ci.yml`, or the check fails.
+The result is `build/Release/port-forwarder.exe`. The version has one source: `version` in `manifest.json`. The packing check (`test_pack`) needs Python 3.9+ and a checkout of [ghost-plugin-sdk](https://github.com/liliBestCoder/ghost-plugin-sdk) (by default `../ghost-plugin-sdk` next to this repository, or set `GHOST_PLUGIN_SDK` / `-DPF_GHOST_SDK_DIR=`); without them it shows as Skipped. When the checkout is a git repository, its HEAD must be the `SDK_REF` pinned in `.github/workflows/ci.yml`, or the check fails. `test_page` drives the management page in headless Microsoft Edge and `test_window` the standalone window through UI Automation (PowerShell 7, a desktop at least 1300 pixels high); without what they need they show as Skipped.
 
 ### Releasing (maintainer)
 
@@ -184,18 +184,18 @@ MIT, see [LICENSE](LICENSE). Third party, see [THIRD_PARTY_NOTICES.txt](THIRD_PA
 
 Windows 防火墙会在第一次监听时弹框：**只允许「专用网络」**。插件每次升级，安装路径（`plugins\<id>\<版本>\`）都会变，防火墙会再问一次。
 
-### SSH 隧道（目前只有配置，界面随后提供）
+### SSH 隧道
 
-除了规则，插件还能保持 SSH 连接并在其上转发端口，相当于 `ssh -L` 与 `ssh -R`：
+除了规则，插件还能保持 SSH 连接并在其上转发端口，相当于 `ssh -L` 与 `ssh -R`。在管理页和独立窗口的「**隧道**」页签里管理：
 
 - **本地转发（`-L`）**：本机监听，每条连接由 SSH 服务器去连目标，目标主机名也由服务器解析。隧道重连期间监听不释放，这时连进来的客户端会被立即关掉。本地转发与 TCP 规则不能占同一个监听端口。
 - **远程转发（`-R`）**：SSH 服务器监听，每条连接由插件去连本机或局域网里的目标。目标必须是**回环或私网 IP 地址**，不能是主机名：否则插件就成了服务器那一侧的代理。
 - 连 SSH 服务器的出口与规则相同：直连、激活节点或指定节点；经节点失败时绝不回落直连。托管运行时，**直连**的隧道需要 Ghost 的 `ghost.egress` 权限，没有则显示 `permission_missing`。
 - 断线后按 1、2、4……最多 60 秒的间隔重试。登录被拒、机密缺失或主机指纹未确认时不重试，直到你修改或重新保存这条隧道，或确认指纹。
-- **主机指纹**：第一次连接停在 `hostkey_unconfirmed`，给出服务器的 SHA-256 指纹；你确认之前不发送任何凭据。之后指纹变了，隧道停在 `hostkey_mismatch`——只能删除已保存的指纹再重新确认，不能忽略。
-- **凭据**（密码，或私钥加可选口令）用 Windows DPAPI 按当前用户加密，每项一个文件，存在 `secrets\` 下，之后不再显示。插件不读 `~/.ssh`，也不连 ssh-agent。
+- **主机指纹**：第一次连接会停下，在隧道上给出服务器的 SHA-256 指纹；请与服务器管理员给的核对，一致再确认，确认之前不发送任何凭据。之后指纹变了，隧道会再次停下——只能删除已保存的指纹再重新确认，不能忽略。
+- **凭据**（密码，或私钥加可选口令）用 Windows DPAPI 按当前用户加密，每项一个文件，存在 `secrets\` 下，之后不再显示；编辑隧道时留空就是不改。私钥可以粘贴，也可以从你选的文件读入。插件不读 `~/.ssh`，也不连 ssh-agent。
 
-隧道存在数据目录的 `tunnels.json`，与 `rules.json` 并列、规矩相同：文件损坏时改名保留，从不修补（改名的副本还在时，它引用的凭据也会保留）。已确认的指纹在 `known_hosts.json`。界面还没有，但管理页的 API 已经可用（JSON，走管理页自己的地址与校验）：
+隧道存在数据目录的 `tunnels.json`，与 `rules.json` 并列、规矩相同：文件损坏时改名保留，从不修补（改名的副本还在时，它引用的凭据也会保留）。已确认的指纹在 `known_hosts.json`。也可以走管理页的 API（JSON，走管理页自己的地址与校验）：
 
 | 请求 | 作用 |
 |---|---|
@@ -208,9 +208,9 @@ Windows 防火墙会在第一次监听时弹框：**只允许「专用网络」*
 
 一条转发写作 `{"dir": "local", "listen": {addr, port}, "target": {host, port}}` 或 `{"dir": "remote", "bind": {addr, port}, "target": {host, port}}`。
 
-### FRP 隧道（目前只有配置，界面随后提供）
+### FRP 隧道
 
-插件可以替你运行 [frp](https://github.com/fatedier/frp) 的客户端：每台服务器（frps）一个 `frpc.exe`，由插件启动、看护和停止。
+插件可以替你运行 [frp](https://github.com/fatedier/frp) 的客户端：每台服务器（frps）一个 `frpc.exe`，由插件启动、看护和停止。同样在「**隧道**」页签里管理。
 
 - **`frpc.exe` 由你自备**，版本 0.72.0 或更高，填它在本地磁盘上的完整路径。插件不附带，也不会下载它。
 - **代理**把本机或局域网里的服务开到服务器上：`tcp`、`udp`、`http`、`https`、`stcp`、`xtcp`。本地目标必须是**回环或私网 IP 地址**，与 `-R` 相同。
@@ -237,11 +237,11 @@ Windows 防火墙会在第一次监听时弹框：**只允许「专用网络」*
 
 不经 Ghost 直接运行 `port-forwarder.exe`（每个 [Release](https://github.com/xieyos/ghost-plugin-port-forwarder/releases/latest) 都附带这个文件，单文件、免安装，与插件包里的那个逐字节相同）：
 
-- 默认打开一个**原生窗口**（[Slint](https://slint.dev/)）：规则列表、状态与计数、新增/编辑/启用/停用/删除，和插件中心里的管理页一样；「帮助 → 关于」。**关闭窗口即停止所有转发**（「文件 → 退出」同理）。
+- 默认打开一个**原生窗口**（[Slint](https://slint.dev/)）：规则与隧道的列表、状态与计数、新增/编辑/启用/停用/删除，和插件中心里的管理页一样；「帮助 → 关于」。**关闭窗口即停止所有转发**（「文件 → 退出」同理）。
 - `--web`：不开窗口，改为在默认浏览器里打开管理页（地址也打印在控制台），Ctrl+C 或页面上的「停止」退出。
 - `--no-browser`：不开窗口也不开浏览器，只起管理页（地址打印在控制台），适合无人值守；Ctrl+C 或页面上的「停止」退出。
-- 只支持直连规则；经节点的规则显示 `needs_ghost` 且不监听。
-- 数据目录 `%LOCALAPPDATA%\com.qtvz.xieyos.port-forwarder\`（规则 `rules.json`、日志 `port-forwarder.log`，滚动 1 MB × 2）；`--data-dir <目录>` 换数据目录。
+- 只支持直连的规则和隧道；经节点的显示 `needs_ghost`，不运行。
+- 数据目录 `%LOCALAPPDATA%\com.qtvz.xieyos.port-forwarder\`（规则 `rules.json`、隧道 `tunnels.json`、日志 `port-forwarder.log`，滚动 1 MB × 2）；`--data-dir <目录>` 换数据目录。
 - 同一数据目录只能有一个实例。
 
 ### 安全
@@ -260,7 +260,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-产物 `build/Release/port-forwarder.exe`。版本号只有一个来源：`manifest.json` 的 `version`。打包检查（`test_pack`）需要 Python ≥ 3.9 与一份 [ghost-plugin-sdk](https://github.com/liliBestCoder/ghost-plugin-sdk) 检出（默认在本仓库旁边的 `../ghost-plugin-sdk`，或设环境变量 `GHOST_PLUGIN_SDK` / `-DPF_GHOST_SDK_DIR=`）；缺了就显示 Skipped。检出是 git 仓库时，它的 HEAD 必须是 `.github/workflows/ci.yml` 里钉住的 `SDK_REF`，否则检查失败。
+产物 `build/Release/port-forwarder.exe`。版本号只有一个来源：`manifest.json` 的 `version`。打包检查（`test_pack`）需要 Python ≥ 3.9 与一份 [ghost-plugin-sdk](https://github.com/liliBestCoder/ghost-plugin-sdk) 检出（默认在本仓库旁边的 `../ghost-plugin-sdk`，或设环境变量 `GHOST_PLUGIN_SDK` / `-DPF_GHOST_SDK_DIR=`）；缺了就显示 Skipped。检出是 git 仓库时，它的 HEAD 必须是 `.github/workflows/ci.yml` 里钉住的 `SDK_REF`，否则检查失败。 `test_page` 用无界面的 Microsoft Edge 操作管理页，`test_window` 经 UI 自动化操作独立窗口（需要 PowerShell 7 和至少 1300 像素高的桌面）；条件不满足时显示为 Skipped。
 
 ### 发版（维护者）
 
