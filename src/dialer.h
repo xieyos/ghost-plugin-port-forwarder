@@ -1,7 +1,6 @@
 // Opening the far end of a TCP connection, the way an egress says: directly, or through a
 // Ghost upstream node. Every TCP connection the plugin makes to somewhere else goes through
-// DialTcp -- today a TCP rule's remote; with the SSH and FRP tunnels, also the connection
-// to an SSH server or to frps, which take the same three egress kinds.
+// DialTcp (a TCP rule's remote).
 //
 //   direct      the host is resolved here (asynchronously, so a stop cancels the lookup:
 //               resolve.h), and the addresses are tried the RFC 8305 way -- families
@@ -30,11 +29,6 @@ namespace pf {
 
 constexpr DWORD kDirectConnectTimeoutMs = 2000;
 constexpr DWORD kStaggerDelayMs = 250;  // RFC 8305's "Connection Attempt Delay"
-
-// Whether a tunnel of ours (SSH, FRP) may dial at all now: "" ; permission_missing for a direct
-// one without ghost.egress; for a node needs_ghost (no TunnelSource: standalone) or the
-// source's own Availability() code.
-std::string EgressAvailability(EgressKind egress, TunnelSource* tunnel, bool egressPermitted);
 
 // How a dial is told to give up. The caller signals both together: `stop` is checked
 // between waits of at most kPollSliceMs, `stopEvent` ends a name lookup in progress.

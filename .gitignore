@@ -4,4 +4,3 @@ pkg/
 *.pem
 *.key
 .keys/
-rust/target/

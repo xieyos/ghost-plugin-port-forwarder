@@ -146,7 +146,7 @@ std::string ValidateRule(const Rule& r, const std::vector<std::string>& localAdd
 // Such a rule simply fails to bind when the engine starts it.
 std::string ValidateStoredRule(const Rule& r);
 
-// For the page's rule commands (app.cpp): the check for a rule being created or changed. `before` is
+// For the UI server (Task 6): the check for a rule being created or changed. `before` is
 // the stored rule it replaces, nullptr for a new rule. Membership in `localAddrs` is
 // required only when listen.addr is new or changed; otherwise (enable, disable, rename,
 // a new remote on an unchanged listen address) ValidateStoredRule applies -- a rule whose
@@ -163,10 +163,6 @@ std::string ValidateRuleChange(const Rule* before, const Rule& after, const std:
 // Returns "" or the code; `offendingId` (optional) receives the id of the second rule
 // involved, for the page to point at.
 std::string ValidateSet(const std::vector<Rule>& rules, std::string* offendingId = nullptr);
-
-// Two TCP or UDP listen endpoints collide: one port, and equal addresses or either is 0.0.0.0
-// (it binds every interface). ValidateSet and the SSH checks (ssh_tunnels.h) use this one rule.
-bool ListenEndpointsOverlap(const std::string& addrA, int portA, const std::string& addrB, int portB);
 
 // The whole document: v == 1, rules an array, every rule ParseRule + ValidateStoredRule,
 // then ValidateSet. On failure `out` is left untouched.

@@ -1,18 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- SSH tunnels: local (`-L`) and remote (`-R`) forwards over an SSH server, reached directly or
-  through a Ghost node, kept in `tunnels.json`. Credentials are stored with DPAPI; a server's
-  host key must be confirmed once before any credential is sent.
-- FRP tunnels: expose local services on an frps (`tcp`, `udp`, `http`, `https`, `stcp`, `xtcp`)
-  and reach someone else's (`stcp` and `xtcp` visitors), with your own `frpc.exe` (0.72.0 or
-  later; the plugin neither ships nor downloads it). The connection to frps goes out directly or
-  through a Ghost node like everything else.
-- A "Tunnels" tab for both, in the management page and in the standalone window: add, edit,
-  enable, disable and delete tunnels, see the state of each forward, proxy and visitor, and
-  confirm a server's fingerprint.
-
 ## 1.0.1
 
 - Standalone, `port-forwarder.exe` now opens a native window (Slint) instead of a browser

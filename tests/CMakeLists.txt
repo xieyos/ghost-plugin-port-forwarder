@@ -43,29 +43,11 @@ pf_add_test(test_handshake unit
 pf_add_test(test_rules unit
   SOURCES test_rules.cpp)
 
-pf_add_test(test_ssh_tunnels unit
-  SOURCES test_ssh_tunnels.cpp)
-
-pf_add_test(test_frp_tunnels unit
-  SOURCES test_frp_tunnels.cpp)
-
-pf_add_test(test_tunnel_doc unit
-  SOURCES test_tunnel_doc.cpp)
-
-pf_add_test(test_frpc_config unit
-  SOURCES test_frpc_config.cpp)
-
 pf_add_test(test_rule_store functional
   SOURCES test_rule_store.cpp)
 
 pf_add_test(test_json_file_store functional
   SOURCES test_json_file_store.cpp)
-
-pf_add_test(test_secret_store functional
-  SOURCES test_secret_store.cpp)
-
-pf_add_test(test_tunnel_store functional
-  SOURCES test_tunnel_store.cpp)
 
 pf_add_test(test_local_addrs_filter unit
   SOURCES test_local_addrs_filter.cpp)
@@ -87,81 +69,6 @@ pf_add_test(test_api_policy unit
 
 pf_add_test(test_request_registry unit
   SOURCES test_request_registry.cpp)
-
-# pf_ssh's own unit tests (cargo test). Not pf_add_test: there is no C++ source. The label is
-# set on the next line, never later. RUSTC is named: cargo is the toolchain's own, not rustup's
-# proxy, and a bare "rustc" would be the proxy -- which obeys the rust-toolchain file some crates
-# carry (ff: 1.85) and compiles part of the tree with another compiler.
-add_test(NAME test_pf_ssh_rust
-         COMMAND "${Rust_CARGO_CACHED}" test --manifest-path "${PROJECT_SOURCE_DIR}/rust/Cargo.toml"
-                 --locked --release -p pf_ssh)
-set_tests_properties(test_pf_ssh_rust PROPERTIES LABELS unit TIMEOUT 900
-                     ENVIRONMENT "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo-test;RUSTC=${Rust_COMPILER_CACHED};RUSTFLAGS=-Ctarget-feature=+crt-static")
-
-# The test-only SSH server (rust/pf_ssh_testserver) starts and speaks SSH; every SSH client
-# test leans on it.
-pf_add_test(test_ssh_server_smoke integration
-  SOURCES test_ssh_server_smoke.cpp
-  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
-  DEPENDS cargo-build_pf_ssh_testserver)
-
-pf_add_test(test_ssh_client integration
-  SOURCES test_ssh_client.cpp
-  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
-  DEPENDS cargo-build_pf_ssh_testserver)
-set_tests_properties(test_ssh_client PROPERTIES TIMEOUT 120)
-
-pf_add_test(test_ssh_manager integration
-  SOURCES test_ssh_manager.cpp
-  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
-  DEPENDS cargo-build_pf_ssh_testserver
-  LIBS pf_fake_ghost)
-set_tests_properties(test_ssh_manager PROPERTIES TIMEOUT 120)
-
-pf_add_test(test_app_ssh integration
-  SOURCES test_app_ssh.cpp
-  ARGS "$<TARGET_FILE:pf_ssh_testserver>"
-  DEPENDS cargo-build_pf_ssh_testserver)
-set_tests_properties(test_app_ssh PROPERTIES TIMEOUT 120)
-
-# frpc's stand-in (tests/fake_frpc_main.cpp): test-only, never ships. The plugin never ships the
-# real one either -- the user brings it.
-add_executable(pf_fake_frpc fake_frpc_main.cpp)
-pf_strict(pf_fake_frpc)
-target_link_libraries(pf_fake_frpc PRIVATE pf_test_support)
-
-pf_add_test(test_frpc_process integration
-  SOURCES test_frpc_process.cpp
-  ARGS "$<TARGET_FILE:pf_fake_frpc>"
-  DEPENDS pf_fake_frpc)
-
-pf_add_test(test_frp_relay functional
-  SOURCES test_frp_relay.cpp
-  LIBS pf_fake_ghost)
-
-pf_add_test(test_frp_manager integration
-  SOURCES test_frp_manager.cpp
-  ARGS "$<TARGET_FILE:pf_fake_frpc>"
-  DEPENDS pf_fake_frpc
-  LIBS pf_fake_ghost)
-set_tests_properties(test_frp_manager PROPERTIES TIMEOUT 120)
-
-pf_add_test(test_app_frp integration
-  SOURCES test_app_frp.cpp
-  ARGS "$<TARGET_FILE:pf_fake_frpc>"
-  DEPENDS pf_fake_frpc)
-set_tests_properties(test_app_frp PROPERTIES TIMEOUT 120)
-
-# The same against a real frpc and frps, which the developer brings (never downloaded, never in
-# CI): the test is registered only when their directory is given. It is always compiled.
-set(PF_REAL_FRP_DIR "" CACHE PATH "A directory with frpc.exe and frps.exe (0.72.0 or later) for test_real_frp")
-add_executable(test_real_frp test_real_frp.cpp)
-pf_strict(test_real_frp)
-target_link_libraries(test_real_frp PRIVATE pf_test_support)
-if(PF_REAL_FRP_DIR)
-  add_test(NAME test_real_frp COMMAND test_real_frp "${PF_REAL_FRP_DIR}")
-  set_tests_properties(test_real_frp PROPERTIES LABELS integration TIMEOUT 300)
-endif()
 
 pf_add_test(test_ghost_api functional
   SOURCES test_ghost_api.cpp
@@ -202,9 +109,6 @@ pf_add_test(test_gui_view unit
   SOURCES test_gui_view.cpp
   ARGS "${PROJECT_SOURCE_DIR}/ui")
 
-pf_add_test(test_gui_tunnels unit
-  SOURCES test_gui_tunnels.cpp)
-
 # The real exe hosted by a fake Ghost and then standalone, driven through its page API: three
 # kinds of rule end to end, fail-closed, restart, and what log.write carries.
 pf_add_test(test_end_to_end integration
@@ -224,7 +128,7 @@ pf_add_test(test_imports unit
   DEPENDS port-forwarder)
 
 # ---- Checks written in Python (standard library only) ----------------------------------
-# Python is optional on a developer machine: without it these are reported Skipped (exit
+# Python is optional on a developer machine: without it these two are reported Skipped (exit
 # 77), never passed. CI sets PF_REQUIRE_PACK_TEST=ON, which turns a missing Python or SDK
 # into a failure -- a check that can silently skip is no check in CI.
 option(PF_REQUIRE_PACK_TEST "Fail (rather than skip) when Python or the plugin SDK is missing" OFF)
@@ -266,30 +170,6 @@ if(PF_REQUIRE_PACK_TEST)
   list(APPEND PF_PACK_ARGS --require)
 endif()
 pf_add_py_test(test_pack functional ${PF_PACK_ARGS})
-
-# The Tunnels tab of the page in headless Microsoft Edge, against the real exe. Skipped without
-# Edge, which CI's image has.
-set(PF_PAGE_ARGS
-  "${CMAKE_CURRENT_SOURCE_DIR}/test_page.py"
-  --exe "$<TARGET_FILE:port-forwarder>"
-  --ssh-server "$<TARGET_FILE:pf_ssh_testserver>")
-if(PF_REQUIRE_PACK_TEST)
-  list(APPEND PF_PAGE_ARGS --require)
-endif()
-pf_add_py_test(test_page integration ${PF_PAGE_ARGS})
-if(TEST test_page)
-  set_tests_properties(test_page PROPERTIES TIMEOUT 300)
-endif()
-
-# The same tab of the standalone window, through UI Automation. Needs PowerShell 7 and a desktop
-# at least 1300 pixels high; skipped otherwise (the script says why), as on CI's runners.
-find_program(PF_PWSH pwsh)
-if(PF_PWSH)
-  add_test(NAME test_window COMMAND "${PF_PWSH}" -NoProfile -ExecutionPolicy Bypass
-    -File "${CMAKE_CURRENT_SOURCE_DIR}/test_window.ps1"
-    -Exe "$<TARGET_FILE:port-forwarder>" -SshServer "$<TARGET_FILE:pf_ssh_testserver>")
-  set_tests_properties(test_window PROPERTIES LABELS integration TIMEOUT 180 SKIP_RETURN_CODE 77)
-endif()
 
 # The workflows parse as YAML (no plain scalar with ": "), actions are pinned, SDK refs agree.
 pf_add_py_test(test_workflows unit

@@ -1,5 +1,5 @@
-// The standalone window (Slint, src/gui/main_window.slint): the page's rules, tunnels, statuses
-// and editors in a native window, for running without Ghost. Hosted, Ghost shows the page and this
+// The standalone window (Slint, src/gui/main_window.slint): the page's rules, statuses and
+// editor in a native window, for running without Ghost. Hosted, Ghost shows the page and this
 // is never opened.
 //
 // The window is one more client of the page's API: every read and write goes through
@@ -7,8 +7,8 @@
 // exactly what the page may do, judged by the same code, and the window never waits on the
 // engine.
 //
-// This header carries no Slint type: gui.cpp and gui_tunnel_page.cpp are the only files
-// compiled against Slint (C++20), and everything else stays as it is.
+// This header carries no Slint type: gui.cpp is the only file compiled against Slint (C++20),
+// and everything else stays as it is.
 #pragma once
 
 #include <functional>

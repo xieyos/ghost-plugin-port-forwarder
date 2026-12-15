@@ -204,15 +204,12 @@ std::string ValidateRuleImpl(const Rule& r, const std::vector<std::string>* loca
 }
 
 bool ListenOverlaps(const Rule& a, const Rule& b) {
-    return a.proto == b.proto && ListenEndpointsOverlap(a.listenAddr, a.listenPort, b.listenAddr, b.listenPort);
+    if (a.proto != b.proto || a.listenPort != b.listenPort) return false;
+    if (a.listenAddr == b.listenAddr) return true;
+    return a.listenAddr == kAnyAddr || b.listenAddr == kAnyAddr;
 }
 
 }  // namespace
-
-bool ListenEndpointsOverlap(const std::string& addrA, int portA, const std::string& addrB, int portB) {
-    if (portA != portB) return false;
-    return addrA == addrB || addrA == kAnyAddr || addrB == kAnyAddr;
-}
 
 const char* ProtoName(Proto p) { return p == Proto::Udp ? "udp" : "tcp"; }
 

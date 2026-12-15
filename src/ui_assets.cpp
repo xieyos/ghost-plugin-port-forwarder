@@ -15,7 +15,6 @@ struct Entry {
 const Entry kAssets[] = {
     {"index.html", L"PF_UI_INDEX_HTML", "text/html; charset=utf-8"},
     {"app.js", L"PF_UI_APP_JS", "text/javascript; charset=utf-8"},
-    {"tunnels.js", L"PF_UI_TUNNELS_JS", "text/javascript; charset=utf-8"},
     {"app.css", L"PF_UI_APP_CSS", "text/css; charset=utf-8"},
 };
 

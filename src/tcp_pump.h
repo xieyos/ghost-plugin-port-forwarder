@@ -1,5 +1,4 @@
-// Moving bytes between two connected TCP sockets: a rule's client and its remote, or frpc's
-// connection to the hidden relay and the one to frps (frp_relay.h).
+// Moving bytes between two connected TCP sockets: a rule's client and its remote.
 //
 // Both sockets are made non-blocking; select() in slices of kPollSliceMs (the stop flag is
 // checked after every slice), one 64 KB buffer per direction. Half-close is forwarded: when
