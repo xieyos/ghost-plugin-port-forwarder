@@ -77,28 +77,6 @@ set_property(TARGET slint_cpp APPEND PROPERTY INTERFACE_LINK_LIBRARIES
   propsys shcore shell32 shlwapi synchronization uiautomationcore user32 userenv uxtheme version
   windowscodecs winmm ws2_32)
 
-# ---- pf_ssh: the SSH client (rust/pf_ssh, russh), a static library behind src/ssh_ffi.h ----
-# Corrosion comes with Slint (above). The Rust standard library is on the static CRT like
-# Slint's (-Ctarget-feature=+crt-static), and two Rust static libraries link into one /MT exe
-# without duplicate symbols only because pf_ssh is built without LTO (rust/Cargo.toml says
-# why). pf_ssh_testserver is a test-only executable (tests/test_ssh_client.cpp) and never ships.
-corrosion_import_crate(MANIFEST_PATH "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml"
-                       CRATES pf_ssh pf_ssh_testserver
-                       LOCKED)
-corrosion_add_target_rustflags(pf_ssh "-Ctarget-feature=+crt-static")
-corrosion_add_target_rustflags(pf_ssh_testserver "-Ctarget-feature=+crt-static")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-             "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.toml" "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock")
-
-# The same for pf_ssh: the notices must name the russh that rust/Cargo.lock pins.
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/rust/Cargo.lock" PF_RUST_LOCK)
-string(REGEX MATCH "name = \"russh\"\nversion = \"([0-9.]+)\"" _ "${PF_RUST_LOCK}")
-set(PF_RUSSH_VERSION "${CMAKE_MATCH_1}")
-string(FIND "${PF_NOTICES}" "russh ${PF_RUSSH_VERSION}" PF_RUSSH_NOTICE_AT)
-if(PF_RUSSH_VERSION STREQUAL "" OR PF_RUSSH_NOTICE_AT LESS 0)
-  message(FATAL_ERROR "THIRD_PARTY_NOTICES.txt does not name russh ${PF_RUSSH_VERSION}: run third_party/pf_ssh/notices.py")
-endif()
-
 # ---- The version has exactly one source: manifest.json -------------------------
 set(PF_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/manifest.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PF_MANIFEST}")
@@ -140,11 +118,11 @@ set(PF_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 configure_file(src/build_info.h.in "${PF_GEN_DIR}/build_info.h" @ONLY)
 configure_file(src/version.rc.in "${PF_GEN_DIR}/version.rc" @ONLY)
 
-# The management page: its files compiled into the exe as RCDATA (ui_assets.cpp). The
+# The management page: three files compiled into the exe as RCDATA (ui_assets.cpp). The
 # resource script is generated so that it can name them by absolute path; OBJECT_DEPENDS
 # makes an edited page rebuild the resources.
 set(PF_UI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ui")
-set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/tunnels.js" "${PF_UI_DIR}/app.css")
+set(PF_UI_FILES "${PF_UI_DIR}/index.html" "${PF_UI_DIR}/app.js" "${PF_UI_DIR}/app.css")
 configure_file(src/resources.rc.in "${PF_GEN_DIR}/resources.rc" @ONLY)
 set_source_files_properties("${PF_GEN_DIR}/resources.rc" PROPERTIES OBJECT_DEPENDS "${PF_UI_FILES}")
 
@@ -166,37 +144,20 @@ add_library(pf_core STATIC
   src/applog.cpp
   src/dialer.cpp
   src/engine.cpp
-  src/file_dialog.cpp
   src/forward_tcp.cpp
   src/forward_udp.cpp
-  src/frp_api.cpp
-  src/frp_manager.cpp
-  src/frp_relay.cpp
-  src/frp_tunnels.cpp
-  src/frpc_config.cpp
-  src/frpc_process.cpp
   src/ghost_api.cpp
-  src/gui_tunnels.cpp
   src/gui_view.cpp
   src/host_handshake.cpp
-  src/host_key_store.cpp
   src/json_file_store.cpp
   src/local_addrs.cpp
   src/paths.cpp
   src/resolve.cpp
   src/rule_store.cpp
   src/rules.cpp
-  src/secret_store.cpp
-  src/ssh_api.cpp
-  src/ssh_client.cpp
-  src/ssh_manager.cpp
-  src/ssh_tunnels.cpp
   src/tcp_listener.cpp
   src/tcp_pump.cpp
-  src/tunnel_book.cpp
   src/tunnel_client.cpp
-  src/tunnel_doc.cpp
-  src/tunnel_store.cpp
   src/ui_assets.cpp
   src/ui_server.cpp
 )
@@ -204,16 +165,16 @@ target_include_directories(pf_core PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
   "${PF_GEN_DIR}")
-target_link_libraries(pf_core PUBLIC bcrypt crypt32 iphlpapi ole32 shell32 winhttp ws2_32 pf_ssh)
+target_link_libraries(pf_core PUBLIC bcrypt iphlpapi ole32 shell32 winhttp ws2_32)
 pf_strict(pf_core)
 
 # ---- pf_gui: the standalone window, the one part built against Slint (C++20) -----------
-# The .cpp files here are held to /W4 /WX; the Slint compiler's own .cpp next to it is not, and Slint's
+# gui.cpp is held to /W4 /WX; the Slint compiler's own .cpp next to it is not, and Slint's
 # headers and the generated one are included with angle brackets as external headers.
-add_library(pf_gui STATIC src/gui.cpp src/gui_tunnel_page.cpp)
+add_library(pf_gui STATIC src/gui.cpp)
 target_link_libraries(pf_gui PRIVATE pf_core Slint::Slint)
 slint_target_sources(pf_gui src/gui/main_window.slint)
-set_source_files_properties(src/gui.cpp src/gui_tunnel_page.cpp PROPERTIES COMPILE_OPTIONS "/W4;/WX")
+set_source_files_properties(src/gui.cpp PROPERTIES COMPILE_OPTIONS "/W4;/WX")
 # Images (the icon, AboutSlint's logo) go into the exe, never as a path on the build machine.
 set_property(TARGET pf_gui PROPERTY SLINT_EMBED_RESOURCES embed-files)
 target_compile_options(pf_gui PRIVATE /external:anglebrackets /external:W0)

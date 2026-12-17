@@ -20,9 +20,6 @@ std::wstring FullPath(const std::wstring& dir);
 // afterwards; otherwise `error` says why.
 bool EnsureDirectory(const std::wstring& dir, std::string* error);
 
-// The file name only: the page has no use for the full path.
-std::string FileNameOf(const std::wstring& path);
-
 // Two full paths (FullPath) name the same directory as far as their text can tell:
 // ordinal, case-insensitive (CompareStringOrdinal). Not a file-system identity check -- an
 // 8.3 name, a junction or a mapped drive spelling the same directory differently is "not the

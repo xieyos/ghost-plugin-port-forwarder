@@ -63,22 +63,6 @@ body {
   color: var(--muted);
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 12px;
-}
-.tabs button {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  color: var(--muted);
-  padding: 6px 14px;
-}
-.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
-
 .card {
   background: var(--card);
   border: 1px solid var(--line);
@@ -102,7 +86,7 @@ button.primary { background: var(--accent); color: var(--accent-fg); border-colo
 button.danger { color: var(--err); border-color: var(--err); }
 button.small { padding: 1px 8px; font-size: 12px; }
 
-input, select, textarea {
+input, select {
   font: inherit;
   padding: 4px 6px;
   border-radius: 6px;
@@ -112,8 +96,6 @@ input, select, textarea {
   width: 100%;
 }
 input[type="checkbox"] { width: auto; }
-textarea, code.fingerprint { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; }
-textarea { resize: vertical; }
 
 .grid {
   display: grid;
@@ -123,12 +105,10 @@ textarea { resize: vertical; }
 .grid label { display: flex; flex-direction: column; gap: 3px; }
 .grid label > span { color: var(--muted); font-size: 12px; }
 .grid label.wide { grid-column: span 2; }
-.grid label.full { grid-column: 1 / -1; }
-label.check, .grid label.check { flex-direction: row; align-items: center; gap: 6px; }
-label.check > span, .grid label.check > span { color: var(--fg); font-size: 14px; }
+label.check { flex-direction: row; align-items: center; gap: 6px; }
+label.check > span { color: var(--fg); font-size: 14px; }
 
 .actions { display: flex; gap: 8px; margin-top: 12px; }
-.actions.first { margin: 0 0 12px; }
 .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
 
 .warn {
@@ -168,44 +148,13 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 td.num { white-space: nowrap; }
 td.actions-cell { white-space: nowrap; text-align: right; }
 td.actions-cell button { margin-left: 4px; }
-body.stopped td.actions-cell, body.stopped .t-head button, body.stopped .t-hostkey button { visibility: hidden; }
+body.stopped td.actions-cell { visibility: hidden; }
 
 .st-listening { color: var(--ok); }
 .st-problem { color: var(--err); }
 .st-idle { color: var(--muted); }
-.st-pending { color: var(--warn-fg); }
 .muted { color: var(--muted); }
 .sub { display: block; color: var(--muted); font-size: 12px; }
-
-.card h3 { font-size: 13px; margin: 16px 0 8px; }
-fieldset.item {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 10px;
-  margin: 0 0 8px;
-  min-width: 0;
-}
-fieldset.item > button { margin-top: 10px; }
-fieldset.item > .warn { margin-bottom: 0; }
-
-.t-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* A name is somebody's text: what it holds must not reorder what stands around it. */
-.t-name, .t-route, .t-status > span { unicode-bidi: isolate; overflow-wrap: anywhere; }
-.t-name { font-size: 15px; }
-.t-status { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; }
-.t-live { color: var(--muted); font-size: 12px; white-space: pre-wrap; margin-top: 2px; }
-.t-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 10px;
-  border-top: 1px solid var(--line);
-  padding: 6px 0;
-}
-.t-items:not(:empty) { margin-top: 8px; }
-.t-hostkey .warn, .t-hostkey .error { margin: 10px 0; }
-.t-hostkey p { margin: 0 0 6px; }
-code.fingerprint { display: block; margin-bottom: 8px; overflow-wrap: anywhere; user-select: all; }
 
 .toast {
   position: fixed;

@@ -110,14 +110,4 @@ std::string DialTcp(EgressKind egress, const std::string& nodeId, const std::str
     return std::string();
 }
 
-std::string EgressAvailability(EgressKind egress, TunnelSource* tunnel, bool egressPermitted) {
-    if (egress == EgressKind::Direct) return egressPermitted ? std::string() : std::string(tunnel_err::kPermissionMissing);
-    if (!tunnel) return tunnel_err::kNeedsGhost;
-    try {
-        return tunnel->Availability();
-    } catch (...) {
-        return api_err::kGhostUnavailable;
-    }
-}
-
 }  // namespace pf
